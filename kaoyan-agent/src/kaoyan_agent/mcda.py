@@ -43,7 +43,7 @@ def _norm(v: float, lo: float, hi: float) -> float:
     return max(0.0, min(100.0, (float(v) - lo) / (hi - lo) * 100.0))
 
 
-def score(candidates: list[dict], *, estimate: int) -> dict:
+def score(candidates: list[dict], *, estimate: int, user_scale: int | None = None) -> dict:
     """ candidates 每项：{school, major_code, year, median_line, quota,
     retest_ratio, area, risk_flags:[str], evidence:[dict], coverage:float}
     返回 {"冲": [...], "稳": [...], "保": [...], "uncertain":[...],
@@ -54,6 +54,8 @@ def score(candidates: list[dict], *, estimate: int) -> dict:
     uncertain: list[dict] = []
     oor: list[dict] = []
     oor_total = 0
+    scales_present = {int(float(c.get("full_score_scale") or 500)) for c in candidates}
+    mixed_scales = (300 in scales_present and 500 in scales_present)
     for c in candidates:
         reason = str(c.get("review_reason") or "")
         # 与用户显式约束无法核对、或缺同口径历史院线 → 不能进入任何档；
@@ -68,8 +70,15 @@ def score(candidates: list[dict], *, estimate: int) -> dict:
             uncertain.append({**c, "reason": "缺历史院线"})
             continue
         f_scale = float(c.get("full_score_scale") or 500.0)
+        eff_user_scale = user_scale if user_scale is not None else c.get("user_scale")
+        if eff_user_scale is not None and int(float(eff_user_scale)) != int(f_scale):
+            uncertain.append({**c, "reason": f"分制不匹配（考生 {int(float(eff_user_scale))} 分制 vs 专业 {int(f_scale)} 分制）"})
+            continue
         if float(estimate) > f_scale:  # 500分制估分禁混入300分制管综「保」档
             uncertain.append({**c, "reason": f"分制不匹配（估分 {estimate} 高于该专业满分 {int(f_scale)}）"})
+            continue
+        if mixed_scales and eff_user_scale is None and int(f_scale) == 300 and 200 <= float(estimate) <= 300:
+            uncertain.append({**c, "reason": "混合300/500分制且未指定满分制，暂禁300分制自动入档"})
             continue
         sf = max(0.2, f_scale / 500.0)
         q_raw = c.get("quota")
