@@ -1,0 +1,279 @@
+/* ==========================================================================
+   R51 Visual Layer (art-r51-visual.css)
+   Warm Editorial Paper (Light) x Warm Obsidian Charcoal (Dark)
+   ========================================================================== */
+
+:root {
+  --ky-bg: #FAF9F5;
+  --ky-surface: #FFFFFF;
+  --ky-surface-sub: #F2EFE9;
+  --ky-surface-hover: #EAE5DC;
+  --ky-surface-elevated: #FFFFFF;
+  --ky-surface-subtle: rgba(36, 82, 138, 0.05);
+  --ky-text: #1A1A19;
+  --ky-text-dim: #57554F;
+  --ky-text-muted: #78746C;
+  --ky-border: #E6E2D8;
+  --ky-border-strong: #D3CEC2;
+  --ky-border-hairline: 1px solid var(--ky-border);
+
+  --ky-accent: #24528A;
+  --ky-accent-hover: #1B3F6B;
+  --ky-accent-soft: rgba(36, 82, 138, 0.09);
+  --ky-seal: #C85A3D;
+  --ky-bubble-user: #EFECE4;
+  --ky-bubble-user-text: #1A1A19;
+  --ky-think-bg: #F5F3EE;
+
+  --ky-up-text: #B8372B;
+  --ky-up-bg: rgba(184, 55, 43, 0.09);
+  --ky-down-text: #1B7A54;
+  --ky-down-bg: rgba(27, 122, 84, 0.09);
+  --ky-highlight-bg: rgba(217, 119, 6, 0.18);
+
+  --ky-ease-snappy: cubic-bezier(0.2, 0, 0, 1);
+  --ky-ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  --ky-ease-magnetic: cubic-bezier(0.22, 1.32, 0.36, 1);
+
+  --ky-shadow-sm: 0 1px 2px rgba(26, 26, 25, 0.04);
+  --ky-shadow-md: 0 4px 14px -2px rgba(26, 26, 25, 0.07), 0 2px 4px -1px rgba(26, 26, 25, 0.04);
+  --ky-shadow-card: 0 2px 8px -2px rgba(26, 26, 25, 0.05), 0 1px 2px rgba(26, 26, 25, 0.03);
+  --ky-shadow-float: 0 12px 32px -6px rgba(26, 26, 25, 0.14), 0 2px 6px rgba(26, 26, 25, 0.06);
+}
+
+[data-theme='dark'] {
+  --ky-bg: #1A1A19;
+  --ky-surface: #232321;
+  --ky-surface-sub: #1E1E1C;
+  --ky-surface-hover: #2C2B28;
+  --ky-surface-elevated: #282825;
+  --ky-surface-subtle: rgba(99, 155, 224, 0.09);
+  --ky-text: #F2EFE9;
+  --ky-text-dim: #B0ACA3;
+  --ky-text-muted: #848078;
+  --ky-border: #2F2E2B;
+  --ky-border-strong: #42403B;
+  --ky-border-hairline: 1px solid var(--ky-border);
+
+  --ky-accent: #639BE0;
+  --ky-accent-hover: #7EB0EB;
+  --ky-accent-soft: rgba(99, 155, 224, 0.14);
+  --ky-seal: #D97757;
+  --ky-bubble-user: #2A2926;
+  --ky-bubble-user-text: #F2EFE9;
+  --ky-think-bg: #201F1D;
+
+  --ky-up-text: #F07B6E;
+  --ky-up-bg: rgba(240, 123, 110, 0.14);
+  --ky-down-text: #4CC38A;
+  --ky-down-bg: rgba(76, 195, 138, 0.14);
+  --ky-highlight-bg: rgba(245, 158, 11, 0.24);
+
+  --ky-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --ky-shadow-md: 0 6px 16px -2px rgba(0, 0, 0, 0.50);
+  --ky-shadow-card: 0 4px 14px -2px rgba(0, 0, 0, 0.42);
+  --ky-shadow-float: 0 16px 40px -6px rgba(0, 0, 0, 0.65);
+}
+
+/* 1. 消息正文阅读节奏与学术排版 */
+.ky-app .ky-msg-assistant .ky-bubble {
+  font-size: 15.5px;
+  line-height: 1.76;
+  letter-spacing: 0.008em;
+  color: var(--ky-text);
+}
+.ky-app .ky-bubble :is(h1, h2, h3) {
+  font-family: var(--ky-font-serif);
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.38;
+  color: var(--ky-text);
+}
+.ky-app .ky-bubble strong {
+  font-weight: 650;
+  color: color-mix(in srgb, var(--ky-text) 88%, var(--ky-accent));
+}
+.ky-app .ky-bubble a {
+  color: var(--ky-accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--ky-accent) 42%, transparent);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+.ky-app .ky-bubble a:hover {
+  color: var(--ky-accent-hover);
+  text-decoration-color: var(--ky-accent-hover);
+}
+.ky-app .ky-msg-user .ky-bubble {
+  background-color: var(--ky-bubble-user);
+  border: 1px solid var(--ky-border);
+  border-radius: 16px 16px 4px 16px;
+  color: var(--ky-bubble-user-text);
+  line-height: 1.65;
+  box-shadow: var(--ky-shadow-sm);
+}
+
+/* 2. 表格与代码块（等宽对齐、表头强调、纸感斑马纹） */
+.ky-app .ky-bubble table {
+  border: 1px solid var(--ky-border-strong);
+  border-radius: var(--ky-radius);
+  background-color: var(--ky-surface);
+  box-shadow: var(--ky-shadow-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.ky-app .ky-bubble th {
+  background-color: var(--ky-surface-sub);
+  color: var(--ky-text);
+  font-family: var(--ky-font-sans);
+  font-weight: 650;
+  font-size: 0.84rem;
+  letter-spacing: 0.015em;
+  font-variant-numeric: tabular-nums;
+  border-bottom: 1.5px solid var(--ky-border-strong);
+  border-right: 1px solid var(--ky-border);
+}
+.ky-app .ky-bubble td {
+  background-color: var(--ky-surface);
+  color: var(--ky-text);
+  font-variant-numeric: tabular-nums;
+  border-bottom: 1px solid var(--ky-border);
+  border-right: 1px solid var(--ky-border);
+}
+.ky-app .ky-bubble tbody tr:nth-child(even) td { background-color: var(--ky-think-bg); }
+.ky-app .ky-bubble tbody tr:hover td {
+  background-color: color-mix(in srgb, var(--ky-accent-soft) 68%, var(--ky-surface));
+}
+.ky-app .ky-bubble pre {
+  background-color: var(--ky-think-bg);
+  border: 1px solid var(--ky-border-strong);
+  border-radius: var(--ky-radius);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  font-family: var(--ky-font-mono);
+  font-size: 13px;
+  line-height: 1.62;
+}
+.ky-app .ky-bubble :not(pre) > code {
+  font-family: var(--ky-font-mono);
+  font-size: 0.86em;
+  background-color: var(--ky-surface-sub);
+  color: var(--ky-accent);
+  border: 1px solid var(--ky-border);
+  border-radius: 5px;
+}
+
+/* 3. 来源面板、引用 pill 与思考链 */
+.ky-app .ky-citsup {
+  background-color: var(--ky-accent-soft);
+  color: var(--ky-accent);
+  border: 1px solid color-mix(in srgb, var(--ky-accent) 22%, transparent);
+  font-family: var(--ky-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+.ky-app .ky-cite-pill, .ky-app .ky-chip-sug {
+  background-color: var(--ky-surface);
+  border: 1px solid var(--ky-border-strong);
+  border-radius: 999px;
+  color: var(--ky-text-dim);
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--ky-shadow-sm);
+}
+.ky-app .ky-chip-sug {
+  border-radius: 14px;
+}
+.ky-app .ky-cite-pill:hover, .ky-app .ky-chip-sug:hover {
+  border-color: var(--ky-accent);
+  color: var(--ky-accent);
+  background-color: var(--ky-surface-subtle);
+  box-shadow: var(--ky-shadow-md);
+}
+.ky-app .ky-srcpanel {
+  background-color: var(--ky-surface-elevated);
+  border: 1px solid var(--ky-border-strong);
+  border-radius: var(--ky-radius-lg);
+  box-shadow: var(--ky-shadow-float);
+}
+.ky-app .ky-srcpanel-head {
+  font-family: var(--ky-font-serif);
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ky-text);
+  border-bottom: 1px solid var(--ky-border);
+  font-variant-numeric: tabular-nums;
+}
+.ky-app .ky-srcitem:not(.ky-srcitem-nolink):hover {
+  background-color: var(--ky-surface-sub);
+  border-color: var(--ky-border);
+}
+.ky-app .ky-srcitem-num {
+  background-color: var(--ky-accent-soft);
+  color: var(--ky-accent);
+  border: 1px solid color-mix(in srgb, var(--ky-accent) 20%, transparent);
+  border-radius: 6px;
+  font-family: var(--ky-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.ky-app .ky-srcitem-title { font-weight: 550; color: var(--ky-text); }
+.ky-app :is(.ky-srcitem-site, .ky-srcitem-ptr) {
+  color: var(--ky-text-muted);
+  font-family: var(--ky-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.ky-app .ky-think-body {
+  background-color: var(--ky-think-bg);
+  border-left: 2px solid color-mix(in srgb, var(--ky-accent) 45%, var(--ky-border-strong));
+}
+
+/* 4. 输入舱、空状态与侧栏/顶栏层级 */
+.ky-app .ky-composer-card {
+  background-color: var(--ky-surface);
+  border: 1px solid var(--ky-border-strong);
+  border-radius: 20px;
+  box-shadow: var(--ky-shadow-card);
+}
+.ky-app .ky-empty-composer .ky-composer-card {
+  border-color: var(--ky-border-strong);
+  box-shadow: var(--ky-shadow-md);
+}
+/* antd 默认 placeholder 对比度偏低，统一改用 token */
+.ky-app .ky-composer-textarea::placeholder {
+  color: var(--ky-text-muted);
+  opacity: 1;
+}
+.ky-app .ky-send-circle {
+  background-color: var(--ky-accent);
+  border: none;
+  color: #FFFFFF;
+}
+.ky-app .ky-send-circle:hover:not(:disabled) {
+  background-color: var(--ky-accent-hover);
+}
+.ky-app .ky-effort-trigger {
+  background-color: var(--ky-surface-sub);
+  border: 1px solid var(--ky-border);
+  color: var(--ky-text-dim);
+  font-weight: 550;
+}
+.ky-app .ky-effort-trigger:hover {
+  border-color: var(--ky-border-strong);
+  background-color: var(--ky-surface-hover);
+  color: var(--ky-text);
+}
+.ky-app .ky-empty-hi {
+  font-family: var(--ky-font-serif);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.32;
+  color: var(--ky-text);
+}
+.ky-app .ky-empty-sub { color: var(--ky-text-dim); line-height: 1.65; font-variant-numeric: tabular-nums; }
+.ky-app .ky-sidebar { background-color: var(--ky-surface-sub); border-right: 1px solid var(--ky-border); }
+.ky-app :is(.ky-side-brandname, .ky-topbar-title) { font-family: var(--ky-font-serif); font-weight: 650; color: var(--ky-text); }
+.ky-app .ky-thread-ghead { color: var(--ky-text-muted); font-size: 11px; font-weight: 650; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; }
+.ky-app .ky-thread-active { background-color: var(--ky-surface); color: var(--ky-text); font-weight: 600; border-color: var(--ky-border); box-shadow: var(--ky-shadow-sm); }
+.ky-app .ky-topbar { background-color: var(--ky-bg); border-bottom: 1px solid var(--ky-border); }
+.ky-app .ky-topbar.is-empty { background-color: transparent; border-bottom-color: transparent; }
+.ky-share .ky-share-head { font-family: var(--ky-font-serif); color: var(--ky-text-dim); font-variant-numeric: tabular-nums; }

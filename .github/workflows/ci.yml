@@ -1,0 +1,134 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  fast-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Gitleaks secret & private-host scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+      - name: Verify zero real DBs/secrets & contracts sync
+        run: |
+          set -euo pipefail
+          BAD=$(git ls-files | grep -E '\.(db|db\.gz|sqlite|sqlite3|pem|key|p12|jks)$|(^|/)\.env$' || true)
+          if [ -n "$BAD" ]; then
+            echo "FORBIDDEN_FILES_TRACKED:"
+            echo "$BAD"
+            exit 1
+          fi
+          python contracts/scripts/check_contracts_sync.py
+          python demo/generate_demo_db.py --out /tmp/kaoyan_demo.db
+          python -m compileall -q kaoyan-agent/src demo contracts/scripts
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    needs: fast-guard
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: kaoyan-agent/frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: kaoyan-agent/frontend/package-lock.json
+      - name: Install, typecheck, lint, test & isolated builds
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run build:public
+          test ! -f dist-public/admin.html
+          ! grep -rn '/api/admin/' dist-public/
+          npm run build:admin
+          test -f dist-admin/admin.html
+
+  java-backend:
+    runs-on: ubuntu-latest
+    needs: fast-guard
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_root_change_me
+          MYSQL_DATABASE: kaoyan_platform
+          MYSQL_USER: kaoyan
+          MYSQL_PASSWORD: ci_pass_change_me
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u root -pci_root_change_me"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=15
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+    defaults:
+      run:
+        working-directory: kaoyan-backend-java
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+          cache: 'maven'
+      - name: Verify Lua contract, run Maven tests & package
+        run: |
+          cmp -s ../contracts/redis/sliding_window.lua src/main/resources/redis/sliding_window.lua
+          mvn -B package
+      - name: Verify Flyway V1-V3 schema on MySQL 8.0
+        run: |
+          set -euo pipefail
+          for f in $(ls src/main/resources/db/migration/V*.sql | sort -V); do
+            mysql -h127.0.0.1 -P3306 -ukaoyan -pci_pass_change_me kaoyan_platform < "$f"
+          done
+          TABLES=$(mysql -h127.0.0.1 -P3306 -ukaoyan -pci_pass_change_me -N -B kaoyan_platform -e "SHOW TABLES;" | wc -l)
+          echo "MYSQL_MIGRATION_TABLES=$TABLES"
+          test "$TABLES" -ge 22
+      - name: Verify Redis Lua sliding-window contract on Redis 7.4
+        run: |
+          set -euo pipefail
+          command -v redis-cli >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq redis-tools)
+          OUT1=$(redis-cli -h 127.0.0.1 -p 6379 --raw EVAL "$(cat ../contracts/redis/sliding_window.lua)" 2 rl:ci:min rl:ci:day 0 60000 1 10 req:ci-1 86400)
+          test "$(echo "$OUT1" | head -n 1 | tr -d '\r')" = "1"
+          OUT2=$(redis-cli -h 127.0.0.1 -p 6379 --raw EVAL "$(cat ../contracts/redis/sliding_window.lua)" 2 rl:ci:min rl:ci:day 0 60000 1 10 req:ci-2 86400)
+          test "$(echo "$OUT2" | head -n 1 | tr -d '\r')" = "0"
+          echo "REDIS_LUA_CONTRACT_OK"

@@ -1,0 +1,43 @@
+{
+  "name": "kaoyan-agent-frontend",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:public": "vite build --mode public",
+    "build:admin": "vite build --mode admin",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "lint": "eslint src",
+    "typecheck": "tsc --noEmit",
+    "openapi:check": "python ../scripts/export_openapi.py --check"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.109.0",
+    "antd": "^5.21.0",
+    "echarts": "^6.1.0",
+    "lucide-react": "^1.81.0",
+    "openapi-fetch": "^0.17.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/react": "^18.3.33",
+    "@types/react-dom": "^18.3.7",
+    "@vitejs/plugin-react": "^4.3.1",
+    "eslint": "^9.39.4",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^15.15.0",
+    "typescript": "^7.1.2",
+    "vite": "^5.4.8",
+    "vite-plugin-compression2": "^2.5.4",
+    "vitest": "^2.1.9"
+  }
+}

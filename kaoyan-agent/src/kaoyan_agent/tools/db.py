@@ -1,0 +1,95 @@
+# -*- coding: utf-8 -*-
+"""T005: query_school_db 等数据库工具门面（向后兼容全量 re-export + `_DB` 单源）。"""
+from __future__ import annotations
+
+from ..config import (  # A1 + 三库分离
+    DEFAULT_DB as _DB,
+    catalog_db_path,
+    catalog_uri,
+    resolve_catalog_db,
+)
+from .db_conn import *  # noqa: F401, F403
+from .db_catalog import *  # noqa: F401, F403
+from .db_faceted import *  # noqa: F401, F403
+from .db_compare import *  # noqa: F401, F403
+from .db_conn import (  # noqa: F401
+    _CAPS_CACHE,
+    _CAPS_LOCK,
+    _CORE_SELECT,
+    _META_CACHE_LOCK,
+    _MVP_LATEST_CACHE,
+    _MVP_LATEST_LOCK,
+    _OPT_TABLES,
+    _PLAN_CACHE,
+    _PLAN_LOCK,
+    _PROD_COMPANION_SUFFIXES,
+    _RO_LOCAL,
+    _SNAPSHOT_DATES,
+    _STATS_LOCK,
+    _attach_site_evidence,
+    _catalog_caps,
+    _catalog_db,
+    _close_ro,
+    _connect_ro,
+    _db_fp,
+    _format_mvp_rows,
+    _log,
+    _mvp_latest_col,
+    _plan_subject_lookup,
+    _row_to_dict,
+    _shared_ro,
+    _snapshot_checked_at,
+    _split_evidence,
+    _tier_tags_of,
+    build_core_query,
+)
+from .db_catalog import (  # noqa: F401
+    _CATEGORY_ALIASES,
+    _CHANGE_CACHE,
+    _CHANGE_STAMP,
+    _DISC_CACHE,
+    _DISC_CACHE_STAMP,
+    _FACETS_CACHE,
+    _L1_CATEGORY_MAP,
+    _MAJOR_KEY,
+    _MAJOR_LIST,
+    _PROV_CACHE,
+    _PROV_CACHE_STAMP,
+    _SCHOOL_STATS,
+    _SCHOOL_STATS_KEY,
+    _YEARS_CACHE,
+    _YEARS_CACHE_STAMP,
+    _ZW_CHARS,
+    _like_literal,
+    _major_list,
+    _resolve_major_category,
+    _resolve_school_exact,
+    _resolve_school_flex,
+    _school_stats,
+    _strip_category_suffix,
+    _strip_zero_width,
+)
+from .db_faceted import (  # noqa: F401
+    _FIRST_YEAR_NOTE,
+    _STD_META_CODES,
+    _SUBJ_ALIAS_CODES,
+    _build_school_major_predicates,
+    _duration_exists_clause,
+    _enrich_facet_extras,
+    _first_seen_predicates,
+    _fmt_duration_years,
+    _fmt_tuition_range,
+    _lookup_first_seen_map,
+    _major_keyword_codes,
+    _normalize_province_token,
+    _resolve_school_list,
+    _scope_sm_match_sql,
+    _study_mode_exists_clause,
+    _subject_exists_clause,
+    _subject_exists_clause_opt,
+    _tuition_exists_clause,
+)
+from .db_compare import (  # noqa: F401
+    _compare_plan2027_fill,
+    _parse_subjects_json,
+)

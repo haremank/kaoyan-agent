@@ -1,0 +1,41 @@
+/* W5-B 管理台三 tab 专用样式（独立文件，不改共享 styles.css/admin.css） */
+
+/* 数据中台 · freshness 六域行 */
+.ky5-fresh { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.ky5-fresh-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 6px 10px;
+  background: #f7f8fc; border: 1px solid #eceef5; border-radius: 8px;
+}
+.ky5-fresh-label { font-weight: 600; min-width: 130px; }
+.ky5-fresh-meta { flex: 1; font-size: 12px; color: #6b7280; }
+
+/* 数据中台 · integrity 清单 */
+.ky5-integrity { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.ky5-integrity-item {
+  padding: 8px 10px;
+  background: #fbfcff; border: 1px dashed #dfe4ef; border-radius: 8px;
+}
+.ky5-integrity-item b { font-size: 12px; color: #3f4759; }
+.ky5-integrity-line {
+  font-size: 11px; color: #6b7280; font-family: Consolas, Menlo, monospace;
+  white-space: pre-wrap; word-break: break-all;
+}
+
+/* 通用 KV（降级元数据视图） */
+.ky5-kv { display: flex; gap: 10px; padding: 3px 0; font-size: 12px; }
+.ky5-kv-k { color: #6b7280; min-width: 150px; }
+.ky5-kv-v {
+  flex: 1; color: #3f4759; font-family: Consolas, Menlo, monospace;
+  word-break: break-all;
+}
+
+/* 爬取监控 · 草稿 JSON */
+.ky5-draft-pre {
+  margin: 0; padding: 10px 12px;
+  background: #f7f8fc; border: 1px solid #eceef5; border-radius: 8px;
+  font-size: 12px; line-height: 1.5;
+  font-family: Consolas, Menlo, monospace;
+  white-space: pre-wrap; word-break: break-all;
+  max-height: 320px; overflow: auto;
+}

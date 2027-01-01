@@ -1,0 +1,18 @@
+changelog:
+  categories:
+    - title: Features
+      labels:
+        - feat
+        - enhancement
+    - title: Security & Fixes
+      labels:
+        - fix
+        - security
+    - title: Architecture & Contracts
+      labels:
+        - architecture
+        - contracts
+    - title: Maintenance
+      labels:
+        - chore
+        - dependencies

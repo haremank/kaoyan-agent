@@ -1,0 +1,44 @@
+name: Security Weekly
+
+on:
+  schedule:
+    - cron: '0 3 * * 1'
+  pull_request:
+    paths:
+      - 'kaoyan-backend-java/pom.xml'
+      - 'kaoyan-agent/pyproject.toml'
+      - 'kaoyan-agent/frontend/package-lock.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  java-trivy-cve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Java dependency CRITICAL CVE gate (Trivy)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: kaoyan-backend-java
+          scanners: vuln
+          severity: CRITICAL
+          exit-code: '1'
+
+  frontend-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm --prefix kaoyan-agent/frontend audit --omit=dev --audit-level=high
+        continue-on-error: true

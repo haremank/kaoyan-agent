@@ -1,0 +1,138 @@
+/* ==========================================================================
+   R51 Motion Layer (art-r51-motion.css)
+   Restrained academic micro-interactions for Kaoyan Q&A (Linear / Claude / ChatGPT)
+   Constraints: transform & opacity only, .ky-app scoped, 120-260ms, <=4 keyframes
+   ========================================================================== */
+
+@keyframes ky-r51-rise {
+  from { opacity: 0; transform: translate3d(0, 10px, 0); }
+  /* 终帧必须是 none：fill-mode: both 会保留终帧，translate3d(0,0,0) 仍会
+     让 .ky-msg 成为 position:fixed 的包含块，带偏 .ky-srcpanel。 */
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes ky-r51-user-in {
+  from { opacity: 0; transform: translate3d(8px, 10px, 0); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes ky-r51-bar-in {
+  from { transform: scaleY(0.55); }
+  to { transform: scaleY(1); }
+}
+
+@keyframes ky-r51-caret-live {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(1.5px); }
+}
+
+/* 1. 消息入场：仅在 .ky-msg 首次挂载播放一次，流式 token 更新不重播 */
+.ky-app .ky-msg {
+  animation: ky-r51-rise 220ms var(--ky-ease-spring) backwards;
+}
+.ky-app .ky-msg.ky-msg-user {
+  animation-name: ky-r51-user-in;
+}
+
+/* 2. 来源面板条目与 8. 空状态建议 chips：stagger 入场（1-6，每档 25ms，>6 不延迟） */
+.ky-app .ky-srcitem {
+  animation: ky-r51-rise 180ms var(--ky-ease-spring) backwards;
+  transition: transform 160ms var(--ky-ease-spring), background-color 150ms ease, border-color 150ms ease;
+}
+.ky-app .ky-chip-sug {
+  animation: ky-r51-rise 200ms var(--ky-ease-spring) backwards;
+  transition: transform 150ms var(--ky-ease-spring), border-color 150ms ease, background-color 150ms ease;
+}
+.ky-app :is(.ky-srcitem, .ky-chip-sug):nth-child(1) { animation-delay: 0ms; }
+.ky-app :is(.ky-srcitem, .ky-chip-sug):nth-child(2) { animation-delay: 25ms; }
+.ky-app :is(.ky-srcitem, .ky-chip-sug):nth-child(3) { animation-delay: 50ms; }
+.ky-app :is(.ky-srcitem, .ky-chip-sug):nth-child(4) { animation-delay: 75ms; }
+.ky-app :is(.ky-srcitem, .ky-chip-sug):nth-child(5) { animation-delay: 100ms; }
+.ky-app :is(.ky-srcitem, .ky-chip-sug):nth-child(6) { animation-delay: 125ms; }
+.ky-app .ky-chip-sug:hover { transform: translateY(-1px); }
+.ky-app .ky-chip-sug:active { transform: translateY(0); }
+
+/* 3. 引用 pill：hover 上浮 -1px，图标微扩 1.06，active 回落 0（140ms） */
+.ky-app .ky-cite-pill {
+  transition: transform 140ms var(--ky-ease-spring), border-color 140ms ease, background-color 140ms ease;
+}
+.ky-app .ky-cite-pill-ic {
+  display: inline-block;
+  transition: transform 140ms var(--ky-ease-spring);
+}
+.ky-app .ky-cite-pill:hover { transform: translateY(-1px); }
+.ky-app .ky-cite-pill:hover .ky-cite-pill-ic { transform: scale(1.06); }
+.ky-app .ky-cite-pill:active { transform: translateY(0); }
+.ky-app .ky-cite-pill:active .ky-cite-pill-ic { transform: scale(1); }
+
+/* O1：数字校正徽标（引用 pill 内联，琥珀色提示、不阻断阅读） */
+.ky-app .ky-cite-corrected {
+  margin-left: 6px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 16px;
+  border-radius: 6px;
+  color: #b45309;
+  background: rgba(245, 158, 11, .12);
+}
+
+/* 4. 发送按钮：hover 上浮微扩，active 按压回弹（160ms，不改背景色） */
+.ky-app .ky-send-btn {
+  transition: transform 160ms var(--ky-ease-spring), opacity 160ms ease;
+}
+.ky-app .ky-send-btn:hover:not(:disabled) { transform: translateY(-1px) scale(1.03); }
+.ky-app .ky-send-btn:active:not(:disabled) { transform: translateY(0) scale(0.97); }
+
+/* 5. 输入区聚焦：无垂直跳动，只强化克制边框与投影（防抖动建议区） */
+.ky-app .ky-composer {
+  transition: transform 180ms var(--ky-ease-spring);
+}
+.ky-app .ky-composer:focus-within .ky-composer-card {
+  border-color: var(--ky-accent);
+  box-shadow: 0 0 0 3px var(--ky-accent-soft), var(--ky-shadow-md);
+}
+
+/* 6. 思考链：仅 .ky-think-live 下箭头 1.6s 轻摆，完成态无持续动画 */
+.ky-app .ky-think-caret {
+  display: inline-block;
+  transition: transform 180ms var(--ky-ease-spring);
+}
+.ky-app .ky-think-live .ky-think-caret {
+  will-change: transform;
+  animation: ky-r51-caret-live 1.6s ease-in-out infinite;
+}
+
+/* 7. 会话侧栏：会话项与导航图标 hover 右移 2px，激活指示条 scaleY(.55)->1 */
+.ky-app .ky-thread {
+  transition: transform 180ms var(--ky-ease-spring), background-color 150ms ease, color 150ms ease;
+}
+.ky-app .ky-thread:hover { transform: translateX(2px); }
+.ky-app .ky-thread-active::before {
+  transform-origin: center;
+  animation: ky-r51-bar-in 180ms var(--ky-ease-spring) backwards;
+}
+.ky-app .ky-side-item .ky-side-ic {
+  display: inline-block;
+  transition: transform 180ms var(--ky-ease-spring);
+}
+.ky-app .ky-side-item:hover .ky-side-ic { transform: translateX(2px); }
+
+/* 9. 无障碍减弱动态效果：关闭本文件新增动画与过渡，保留最终可见态 */
+@media (prefers-reduced-motion: reduce) {
+  .ky-app .ky-msg,
+  .ky-app .ky-srcitem,
+  .ky-app .ky-chip-sug,
+  .ky-app .ky-cite-pill,
+  .ky-app .ky-cite-pill-ic,
+  .ky-app .ky-send-btn,
+  .ky-app .ky-composer,
+  .ky-app .ky-think-caret,
+  .ky-app .ky-thread,
+  .ky-app .ky-thread-active::before,
+  .ky-app .ky-side-item .ky-side-ic {
+    animation: none !important;
+    transition: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}

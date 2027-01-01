@@ -1,0 +1,32 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+dist-public/
+dist-admin/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.pytest_tmp*/
+*.egg-info/
+kaoyan-backend-java/target/
+
+# Secrets & local databases (NEVER commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.db.gz
+
+# Logs & OS noise
+*.log
+.DS_Store
+Thumbs.db

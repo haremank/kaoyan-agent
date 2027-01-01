@@ -1,0 +1,12 @@
+[
+  {
+    "query": "星辰大学 计算机科学与技术 复试线",
+    "mode": "mock",
+    "note": "Synthetic fictional fixture for offline demos (no real school data, no API key required)."
+  },
+  {
+    "query": "海湾理工大学 2027 考 408 的专业有哪些",
+    "mode": "mock",
+    "note": "Exercises subject-search intent path against demo/generate_demo_db.py output."
+  }
+]

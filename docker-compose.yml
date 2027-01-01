@@ -1,0 +1,38 @@
+# Local dev infrastructure matching production dual-Redis fault-domain isolation.
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: root_dev_change_me
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-kaoyan_platform}
+      MYSQL_USER: ${MYSQL_USER:-kaoyan}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-dev_change_me}
+    ports:
+      - "127.0.0.1:3306:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-proot_dev_change_me"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  redis-auth:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--maxmemory", "96mb", "--maxmemory-policy", "noeviction", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis-cache:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--maxmemory", "192mb", "--maxmemory-policy", "allkeys-lfu", "--save", ""]
+    ports:
+      - "127.0.0.1:6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
