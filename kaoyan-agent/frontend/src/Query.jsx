@@ -100,34 +100,40 @@ export default function QueryPage({ onAskCompare }) {
   useEffect(() => {
     const kw = schoolSearch.trim()
     if (!kw) { setOptions([]); return }
+    const ac = new AbortController()
     const timer = setTimeout(async () => {
       try {
-        const r = await ky(`/api/schools?prefix=${encodeURIComponent(kw)}`)
+        const r = await ky(`/api/schools?prefix=${encodeURIComponent(kw)}`, { signal: ac.signal })
         if (!r.ok) { setOptions([]); return }
         const body = await r.json()
-        setOptions((body.matches || []).map((m) => ({
-          value: m.school,
-          label: m.school,
-        })))
-      } catch { setOptions([]) }
+        if (!ac.signal.aborted) {
+          setOptions((body.matches || []).map((m) => ({
+            value: m.school,
+            label: m.school,
+          })))
+        }
+      } catch (e) { if (e?.name !== 'AbortError') setOptions([]) }
     }, 250)
-    return () => clearTimeout(timer)
+    return () => { clearTimeout(timer); ac.abort() }
   }, [schoolSearch])
 
   useEffect(() => {
     const kw = major.trim()
     if (!kw) { setMajorOpts([]); return }
+    const ac = new AbortController()
     const timer = setTimeout(async () => {
       try {
-        const r = await ky(`/api/majors?prefix=${encodeURIComponent(kw)}`)
+        const r = await ky(`/api/majors?prefix=${encodeURIComponent(kw)}`, { signal: ac.signal })
         if (!r.ok) { setMajorOpts([]); return }
         const body = await r.json()
-        setMajorOpts((body.matches || []).map((m) => ({
-          value: m.code, label: `${m.code} ${m.name}`,
-        })))
-      } catch { setMajorOpts([]) }
+        if (!ac.signal.aborted) {
+          setMajorOpts((body.matches || []).map((m) => ({
+            value: m.code, label: `${m.code} ${m.name}`,
+          })))
+        }
+      } catch (e) { if (e?.name !== 'AbortError') setMajorOpts([]) }
     }, 300)
-    return () => clearTimeout(timer)
+    return () => { clearTimeout(timer); ac.abort() }
   }, [major])
 
   const buildParams = (overrideSchoolList) => {
@@ -141,7 +147,7 @@ export default function QueryPage({ onAskCompare }) {
 
     const mj = major.trim()
     if (mj) {
-      if (/^[0-9A-Za-z]{2,8}$/.test(mj)) p.set('major_code', mj)
+      if (/^\d{2,6}[A-Za-z0-9]{0,2}$/.test(mj)) p.set('major_code', mj)
       else p.set('major_keyword', mj)
     }
     if (majorCategories.length > 0) p.set('major_category', majorCategories.join(','))

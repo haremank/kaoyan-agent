@@ -79,8 +79,8 @@ public class AuthController {
                                         HttpServletRequest req, HttpServletResponse res) {
         String ip = clientIp(req);
         String userKey = body.username().trim().toLowerCase();
-        enforceLimit("auth_login", ip, 10, 200);
-        // NEW-02 fix: also rate-limit by normalized username against distributed IP brute-force.
+        enforceLimit("auth_login", ip, 60, 2000);
+        // NEW-02 fix: keep strict per-username limit against distributed IP brute-force while tolerating campus NAT.
         enforceLimit("auth_login_user", userKey, 10, 60);
         var pair = authService.login(body.username(), body.password(), false, req.getHeader("User-Agent"), ip);
         setRefreshCookie(req, res, pair.refreshToken());
@@ -105,7 +105,7 @@ public class AuthController {
             HttpServletRequest req, HttpServletResponse res) {
         assertSameOriginForCookie(req);
         String ip = clientIp(req);
-        enforceLimit("auth_refresh", ip, 30, 600);
+        enforceLimit("auth_refresh", ip, 180, 5000);
         try {
             var pair = authService.refresh(refreshToken);
             setRefreshCookie(req, res, pair.refreshToken());
@@ -127,7 +127,7 @@ public class AuthController {
             throw new BizException(HttpStatus.FORBIDDEN, "REGISTER_DISABLED", "注册入口暂未开放");
         }
         String ip = clientIp(req);
-        enforceLimit("auth_register", ip, 5, 30);
+        enforceLimit("auth_register", ip, 30, 200);
         var pair = authService.register(
                 body.username(), body.password(), body.email(), body.inviteCode(),
                 idemKey, req.getHeader("User-Agent"), ip);
@@ -186,7 +186,7 @@ public class AuthController {
             assertSameOriginForCookie(req);
         }
         // F-R4-09: rate-limit permitAll() logout against unauthenticated Redis GET floods.
-        enforceLimit("auth_logout", clientIp(req), 30, 300);
+        enforceLimit("auth_logout", clientIp(req), 120, 2000);
         if (claims != null) {
             try {
                 sessionService.revokeSessionOwned(claims.userId(), claims.sessionId());

@@ -1442,10 +1442,9 @@ def _answer_no_rows(state: AgentState, w, *, school, multi, year, yf, yt,
                         + f"，最新 {_y1_h} 年为 **{_last_v} 分**{_trend_extra}{_w_summary}。"
                         + _chg_note
                     )
-            except Exception:
-                _hist_pts = []
-                _hist_cits = []
-                _hist_section = ""
+            except Exception as _hexc:
+                _log.warning("hist_section build failed school=%s mc=%s: %r", school, major_code, _hexc)
+                _hist_pts, _hist_cits, _hist_section = [], [], "\n\n> 提示：历史波动与改考校验暂不可用，请以官网最新招生目录为准。"
 
         if _conformal_hint and locals().get("_fc_best") is not None:
             _b_mc_c, _b_it = locals()["_fc_best"]
@@ -1508,9 +1507,7 @@ def _answer_no_rows(state: AgentState, w, *, school, multi, year, yf, yt,
             for r in plan_rows[:80]:
                 _dy = r.get("duration_years")
                 _dy_s = (int(_dy) if isinstance(_dy, float) and _dy.is_integer() else _dy) if _dy else None
-                _gk = (
-                    str(r.get("major_code") or ""),
-                    str(r.get("major_name") or ""),
+                _gk = (str(r.get("college_name") or r.get("department") or ""), str(r.get("major_code") or ""), str(r.get("major_name") or ""),
                     str(r.get("study_mode") or ""),
                     r.get("plan_count"),
                     r.get("total_plan_count"),
@@ -1524,13 +1521,14 @@ def _answer_no_rows(state: AgentState, w, *, school, multi, year, yf, yt,
             plan_cits = []
             _seen_urls: set[str] = set()
             for _gk, _grows in _grp_items:
-                _mc_p, _mn_p, _sm_p, _pc_p, _tpc_p, _sub_p, _dy_s, _ex_p = _gk
+                _col_p, _mc_p, _mn_p, _sm_p, _pc_p, _tpc_p, _sub_p, _dy_s, _ex_p = _gk
                 _rep = _grows[0]
-                seg = f"- {_mc_p} {_mn_p}".rstrip()
+                _col_s = f"[{_col_p}] " if _col_p else ""
+                seg = f"- {_col_s}{_mc_p} {_mn_p}".rstrip()
                 if _sm_p and _sm_p != "全日制":
                     seg += f"（{_sm_p}）"
                 if _pc_p is not None:
-                    _ex_tag = "，不含推免" if _ex_p == 1 else ""
+                    _ex_tag = "，不含推免" if _ex_p == 1 else "（含推免或未拆分推免，请以推免公示核减为准）"
                     seg += f"：拟招 {_pc_p} 人{_ex_tag}"
                 elif _tpc_p is not None:
                     seg += f"：总计划 {_tpc_p} 人"

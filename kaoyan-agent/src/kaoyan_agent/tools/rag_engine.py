@@ -50,20 +50,12 @@ def resolve_official_fts_db(explicit: Path | None = None) -> Path:
     if env_p:
         return Path(env_p)
     data_dir = _PROJECT_ROOT / "data"
-    for name in (
-        "official_docs_v12.fts.db",
-        "official_docs_v11.fts.db",
-        "official_docs_v10.fts.db",
-        "official_docs_v9.fts.db",
-        "official_docs_v8.fts.db",
-        "official_docs_v7.fts.db",
-        "official_docs_v6.fts.db",
-        "official_docs_v5.fts.db",
-        "official_docs.fts.db",
-    ):
-        cand = data_dir / name
-        if cand.exists():
-            return cand
+    def _ver_key(p: Path) -> tuple[int, int]:
+        m = re.search(r"_v(\d+)(?:_(\d+))?\.fts\.db$", p.name)
+        return (int(m.group(1)), int(m.group(2) or 0)) if m else (0, 0)
+    cands = sorted(data_dir.glob("official_docs_v*.fts.db"), key=_ver_key, reverse=True)
+    if cands:
+        return cands[0]
     return data_dir / "official_docs.fts.db"
 
 
@@ -1141,15 +1133,21 @@ _RERANK_BATCHER = _RerankMicroBatcher()
 
 
 def _calibrate_external_rerank_score(raw_s: float, model_name: str = "") -> float:
-    """将不同云端 Rerank API 分数统一校准至 (0,1) 概率空间以对齐 CRAG 阈值（修复 F-04）。"""
+    """将云端 Rerank 分数单调校准至 (0,1) 概率空间（支持 KAUYAN_RERANK_SCORE_SCALE=prob|cosine|logit）。"""
+    scale = (os.environ.get("KAUYAN_RERANK_SCORE_SCALE") or "").strip().lower()
+    if scale == "prob":
+        return max(0.0, min(1.0, raw_s))
+    if scale == "cosine":
+        return max(0.0, min(1.0, (raw_s + 1.0) / 2.0))
+    if scale == "logit":
+        return _sigmoid(raw_s)
     nm = (model_name or os.environ.get("KAUYAN_RERANK_MODEL") or "").lower()
-    if "jina" in nm and -1.05 <= raw_s <= 1.05:
-        return max(0.0, min(1.0, (raw_s + 1.0) / 2.0 if raw_s < 0.0 else raw_s))
+    if "jina" in nm:
+        return max(0.0, min(1.0, (raw_s + 1.0) / 2.0)) if -1.05 <= raw_s <= 1.05 else _sigmoid(raw_s)
     if ("qwen" in nm or "yuanbao" in nm) and 0.0 <= raw_s <= 1.0:
         return max(0.0, min(1.0, raw_s))
     if 0.0 <= raw_s <= 1.0 and "bge" not in nm:
         return raw_s
-    # bge-reranker logits 或越界原始分走数值稳定 sigmoid
     return _sigmoid(raw_s)
 
 
@@ -1176,7 +1174,7 @@ def _rerank_candidates(
         # 仅在极高置信单意图直查（~25%-35%）时跳过精排；其余 ~65%-75% 送云端 Rerank API
         # 同 URL 且同 parent_id 才视为单文档池跳过精排；同页多张不同表格仍须送精排
         doc_keys = {(str(c.get("url") or ""), str(c.get("parent_id") or "")) for c in pool if c.get("url")}
-        if len(pool) <= 2 and len(doc_keys) == 1:
+        if len(pool) <= 2 and len(doc_keys) == 1 and all(c.get("url") for c in pool):
             meta["rerank_skipped"] = "same_url_pool"
             return candidates, meta
         c0, c1 = pool[0], pool[1]

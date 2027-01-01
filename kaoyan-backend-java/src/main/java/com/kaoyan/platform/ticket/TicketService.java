@@ -80,14 +80,15 @@ public class TicketService {
         String lane = "data_error".equals(fbType) ? "data_error" : "user_feedback";
         String id = "tk:" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
 
+        int slaHours = "data_error".equals(lane) ? 4 : 24;
         try {
             jdbc.update(
                     "INSERT INTO tickets(id, fingerprint, source_type, lane, status, version, owner, title, summary, fb_type, school, major_code, exam_year, thread_id, msg_id, sla_due_at) " +
-                            "VALUES(?, ?, 'USER_FEEDBACK', ?, 'new', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL 24 HOUR))",
+                            "VALUES(?, ?, 'USER_FEEDBACK', ?, 'new', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL ? HOUR))",
                     id, fp, lane, owner,
                     clip(normTitle, 200), clip(summary, 1000),
                     clip(fbType, 32), clipNull(school, 80), clipNull(majorCode, 32),
-                    examYear, clipNull(threadId, 64), msgId);
+                    examYear, clipNull(threadId, 64), msgId, slaHours);
         } catch (DuplicateKeyException dup) {
             Map<String, Object> existing = jdbc.queryForMap(
                     "SELECT id, status FROM tickets WHERE fingerprint = ?", fp);

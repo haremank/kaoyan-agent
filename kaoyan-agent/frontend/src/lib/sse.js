@@ -40,12 +40,22 @@ function _createSseParser(h, onLastId) {
   }
 }
 
-async function _consumeSse(resp, dispatch) {
+async function _consumeSse(resp, dispatch, idleTimeoutMs = 45000) {
   const reader = resp.body.getReader()
   const decoder = new TextDecoder()
   let buf = ''
   while (true) {
-    const { done, value } = await reader.read()
+    let timer = null
+    const readRes = await Promise.race([
+      reader.read(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          reader.cancel().catch(() => {})
+          reject(new TypeError('SSE 读取超时，正在尝试重连'))
+        }, idleTimeoutMs)
+      }),
+    ]).finally(() => { if (timer) clearTimeout(timer) })
+    const { done, value } = readRes
     if (done) break
     // 统一 CRLF/CR 换行，但保留缓冲末尾孤立 `\r` 待下一 chunk 合并，防跨 chunk 误切成 `\n\n`
     buf = (buf + decoder.decode(value, { stream: true }))

@@ -23,6 +23,7 @@ export default function ScoreSimulator({
     ?? ((record?.exam_scheme_key === '199' || record?.exam_scheme_key === '300') ? 300 : 500))
   const [fullScore, setFullScore] = useState(Number(inferredScale) || 500)
   const [retestWeight, setRetestWeight] = useState(30)
+  const [assumedRetestAvg, setAssumedRetestAvg] = useState(80)
 
   const school = record?.school || ''
   const mc = record?.major_code || ''
@@ -55,8 +56,9 @@ export default function ScoreSimulator({
       setForecast(fc)
       const fcScale = Number(fc?.items?.[0]?.full_score_scale || 0)
       if (fcScale === 300 || fcScale === 500) setFullScore(fcScale)
-      const cap = fcScale || fullScore
-      if (latestLine) setInitScore(Math.min(cap, latestLine + 10))
+      const cap = fcScale || Number(inferredScale) || 500
+      const fallbackInit = cap === 300 ? 200 : 350
+      setInitScore(latestLine ? Math.min(cap, Math.max(0, latestLine + 10)) : fallbackInit)
     }).finally(() => { if (alive) setBusy(false) })
     return () => { alive = false }
   }, [open, school, mc, forecastEnabled, latestLine]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -83,14 +85,16 @@ export default function ScoreSimulator({
     const effTarget = admTarget != null
       ? Number(admTarget)
       : (latestLine != null ? Math.min(fullScore, latestLine + 20) : null)
-    const baselineComp = effTarget != null && fullScore > 0 ? (effTarget / fullScore) * 100 : null
+    const baselineComp = effTarget != null && fullScore > 0
+      ? (effTarget / fullScore) * 100 * w1 + assumedRetestAvg * w2
+      : null
     let neededRetest = null
     if (baselineComp != null && w2 > 0 && fullScore > 0) {
       const initPct = (initScore / fullScore) * 100
       neededRetest = Math.round(((baselineComp - initPct * w1) / w2) * 10) / 10
     }
     return { gap, neededRetest, admTarget, effTarget }
-  }, [initScore, fullScore, retestWeight, latestLine, admTop])
+  }, [initScore, fullScore, retestWeight, assumedRetestAvg, latestLine, admTop])
 
   return (
     <Drawer
@@ -121,7 +125,7 @@ export default function ScoreSimulator({
                       </Tag>
                     )}
                     <span style={{ fontSize: 11, color: 'var(--ky-text-muted)' }}>
-                      {snap.boom_bust_note || '全门类 Platt 校准估算，仅供参考'}
+                      {snap.boom_bust_note || '基于历年同门类走势校准估算，仅供参考'}
                     </span>
                   </div>
                 )}
@@ -191,6 +195,10 @@ export default function ScoreSimulator({
               <span>假设复试权重（{retestWeight}%）：</span>
               <Slider min={20} max={50} step={5} value={retestWeight} onChange={setRetestWeight} />
             </div>
+            <div style={{ marginBottom: 8 }}>
+              <span>假设同类考生复试均分（{assumedRetestAvg} 分）：</span>
+              <Slider min={60} max={95} step={1} value={assumedRetestAvg} onChange={setAssumedRetestAvg} />
+            </div>
             <div style={{ fontSize: 13, lineHeight: 1.7 }}>
               <div>最近参考院线：<strong>{latestLine != null ? `${latestLine} 分` : '—'}</strong>
                 {sim.gap != null && `（当前预估分差 ${sim.gap >= 0 ? '+' : ''}${sim.gap} 分）`}
@@ -199,7 +207,7 @@ export default function ScoreSimulator({
               <div>复试折算参考需达（百分制）：
                 <strong>{sim.neededRetest == null ? '—' : (sim.neededRetest > 100 ? `不可行（需 ${sim.neededRetest} 分）` : (sim.neededRetest < 0 ? '已超过参考线（仍需过复试 60 分及格线）' : (sim.neededRetest < 60 ? `${sim.neededRetest} 分（复试低于 60 分通常一票否决，至少须 ≥60）` : `${sim.neededRetest} 分`)))}</strong>
               </div>
-              <div style={{ fontSize: 11, color: 'var(--ky-text-muted)' }}>注：按综合分基准≈参考录取分÷满分×100 粗估，复试分数通常集中在 80–90 分，仅供参考。</div>
+              <div style={{ fontSize: 11, color: 'var(--ky-text-muted)' }}>注：按「综合基线 = 参考初试占比×{100 - retestWeight}% + 假设复试均分({assumedRetestAvg})×{retestWeight}%」估算，仅供参考。</div>
             </div>
           </div>
 

@@ -48,18 +48,19 @@ class AppRuntime:
         _prev_slots = _api()._thread_slots(tid)
         # FOCUS-RECOVERY：每一轮（含闲聊）都推进实体轮次——否则插几轮闲聊后，
         # 旧 recent_entities 的 turn 与“当前轮”差距始终为 0，作用域门禁失效。
+        _turn_key = tid or owner or ""
         if ephemeral_state.cross_worker_enabled():
             _current_turn = ephemeral_state.entity_turns_inc(
-                _api()._ephemeral_target(), owner or "")
+                _api()._ephemeral_target(), _turn_key)
         else:
             with _api()._THREAD_LOCK:
-                _turns = _api()._ENTITY_TURNS.setdefault(owner or "", [0])
+                _turns = _api()._ENTITY_TURNS.setdefault(_turn_key, [0])
                 _turns[0] += 1
                 # CEP-20261121-02：随 _THREADS 同款封顶——轮换 d: 不让字典无界增长
-                # （键量级小，但同为常驻泄漏面；当前 owner 的键永不自淘汰）。
+                # （键量级小，但同为常驻泄漏面；当前键永不自淘汰）。
                 if len(_api()._ENTITY_TURNS) > 200:
                     for old in list(_api()._ENTITY_TURNS)[:len(_api()._ENTITY_TURNS) - 200]:
-                        if old != (owner or ""):
+                        if old != _turn_key:
                             _api()._ENTITY_TURNS.pop(old, None)
                 _current_turn = _turns[0]
         slots = _api()._merge_slots(final, _prev_slots)
@@ -89,10 +90,20 @@ class AppRuntime:
                              "topic": _pt(q or ""), "turn": _current_turn}
                 elif len(_ent_schools) == 1 and not _ents \
                         and not slots.get("major_codes"):
-                    _ents = {"kind": "schools",
-                             "items": [{"id": s, "alias": s, "ts": _current_turn}
-                                       for s in _ent_schools[:8]],
-                             "topic": _pt(q or ""), "turn": _current_turn}
+                    _prev_ents = _prev_slots.get("recent_entities") if isinstance(_prev_slots, dict) else None
+                    _prev_items = (_prev_ents or {}).get("items") or []
+                    if (
+                        isinstance(_prev_ents, dict)
+                        and _prev_ents.get("kind") == "schools"
+                        and len(_prev_items) >= 2
+                        and _ent_schools[0] in {str(it.get("id") or "") for it in _prev_items}
+                    ):
+                        _ents = {**_prev_ents, "turn": _current_turn}
+                    else:
+                        _ents = {"kind": "schools",
+                                 "items": [{"id": s, "alias": s, "ts": _current_turn}
+                                           for s in _ent_schools[:8]],
+                                 "topic": _pt(q or ""), "turn": _current_turn}
                 elif _ents is None and slots.get("major_codes"):
                     _ents = {"kind": "majors",
                              "items": [{"id": str(c), "alias": str(c), "ts": _current_turn}

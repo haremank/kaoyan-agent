@@ -53,17 +53,6 @@ def register_ask_routes(rt) -> None:
                 job.iter_frames(resume_seq), media_type="text/event-stream",
                 headers={"X-Request-ID": rid, "Cache-Control": "no-cache",
                          "X-Accel-Buffering": "no"})
-        # Global budget circuit breaker (also sheds free u: accounts when cap hits 100%).
-        from .. import slo_guard as _slo
-        if _slo.COST_GUARD.should_shed_guest() and (
-            not owner.startswith("u:") or ((_api()._auth_user(owner) or {}).get("role") not in ("vip", "admin"))
-        ):
-            _api()._metrics_bump("limited")
-            return JSONResponse(
-                {"detail": "今日 AI 生成预算已达上限，请先使用免 Token 的结构化查分/榜单功能，或明日再试。"},
-                status_code=429,
-                headers={"Retry-After": "300", "X-Request-ID": rid, "X-Budget-Shed": "1", "X-Fallback-Mode": "structured_only"},
-            )
         # R33：图片与文字二选一即可——只发图（q 为空）时用默认问题，由模型先描述再答；
         # 无图且 q 空仍是 400（护栏不放宽）。
         raw = image.file.read(attachments.MAX_BYTES + 1) if image is not None else b""
@@ -89,6 +78,7 @@ def register_ask_routes(rt) -> None:
                     if _idem_raw else "")          # 哈希，避免截断碰撞
         want_json = bool(accept and "application/json" in accept
                          and "text/event-stream" not in accept)
+        # 幂等重放先于预算熔断，已扣费/完成请求不因熔断返回 429。
         eff = (effort or "").strip().lower()
         # R40：'none'/'off' 是 UI 档位名，不是上游枚举值（OpenAI 标准枚举为
         # minimal/low/medium/high）——归一后走缺省 low，不把越界值发给上游。
@@ -137,6 +127,19 @@ def register_ask_routes(rt) -> None:
                              "X-Accel-Buffering": "no"})
         _lim_kwargs = {"ip": _api()._client_ip(request),
                        "ephemeral_path": _api()._ephemeral_target()}
+        # Global budget circuit breaker runs AFTER idempotency replay so already-started/cached requests stay accessible.
+        from .. import slo_guard as _slo
+        if _slo.COST_GUARD.should_shed_guest() and (
+            not owner.startswith("u:") or ((_api()._auth_user(owner) or {}).get("role") not in ("vip", "admin"))
+        ):
+            _api()._metrics_bump("limited")
+            return JSONResponse(
+                {"detail": "今日 AI 生成预算已达上限，请先使用免 Token 的结构化查分/榜单功能，或明日再试。"},
+                status_code=429,
+                headers={"Retry-After": "300", "X-Request-ID": rid, "X-Budget-Shed": "1",
+                         "X-Fallback-Mode": "structured_only",
+                         **({"X-Upgrade-Required": "1"} if not owner.startswith("u:") else {})},
+            )
         _guest_iat = getattr(request.state, "guest_iat", None)
         if _guest_iat is not None:
             # Only guest owners carry a captcha freshness stamp; keep the
