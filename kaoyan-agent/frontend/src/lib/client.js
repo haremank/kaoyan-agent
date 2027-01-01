@@ -1,10 +1,15 @@
 // R50: 身份 / fetch / 图片压缩与附件缓存（原 App.jsx 工具块）。
 
 // ---------- R20：身份（登录 u:<name> / 设备匿名 d:<rand>）与会话隔离 ----------
+let _memOwner = ''
+function _safeLsGet(k) { try { return localStorage.getItem(k) } catch { return null } }
+function _safeLsSet(k, val) { try { localStorage.setItem(k, val) } catch { /* ignore */ } }
+function _safeLsDel(k) { try { localStorage.removeItem(k) } catch { /* ignore */ } }
+
 export function _cid() {
-  const tok = localStorage.getItem('ky_token')   // R22：登录签名凭证优先
+  const tok = _safeLsGet('ky_token')   // R22：登录签名凭证优先
   if (tok) return tok
-  let v = localStorage.getItem('ky_owner')
+  let v = _safeLsGet('ky_owner') || _memOwner
   if (!v || !v.startsWith('d:')) {
     // R27：匿名身份改用 128 位 CSPRNG（此前 Math.random ≈40bit 且可预测；身份
     // 是自报字符串，猜到别人 id 即读写其会话）
@@ -12,7 +17,8 @@ export function _cid() {
     if (window.crypto?.getRandomValues) window.crypto.getRandomValues(b)
     else for (let i = 0; i < b.length; i++) b[i] = Math.floor(Math.random() * 256)
     v = 'd:' + Array.from(b, x => x.toString(16).padStart(2, '0')).join('')
-    localStorage.setItem('ky_owner', v)
+    _memOwner = v
+    _safeLsSet('ky_owner', v)
   }
   return v
 }
@@ -44,10 +50,10 @@ function _handle401Reload() {
   } catch {
     _reloadPending = true
   }
-  localStorage.removeItem('ky_token')
-  localStorage.removeItem('ky_name')
-  localStorage.removeItem('ky_tier')
-  localStorage.removeItem('ky_platform_jwt')
+  _safeLsDel('ky_token')
+  _safeLsDel('ky_name')
+  _safeLsDel('ky_tier')
+  _safeLsDel('ky_platform_jwt')
   sessionStorage.removeItem('ky_gate')
   try { fetch('/api/v2/auth/logout', { method: 'POST', credentials: 'include', keepalive: true }).catch(() => {}) } catch { /* ignore */ }
   location.reload()

@@ -183,7 +183,7 @@ def register_auth_routes(app, limiter) -> None:
         a = _api()
         con = a._db()
         econ = a._ephemeral_db() if hasattr(a, "_ephemeral_db") else con
-        if captcha.enabled():
+        if captcha.enabled() and not (email_code or "").strip():
             try:
                 captcha.verify_payload(econ, captcha_payload, a._secret(),
                                        remote_ip=a._client_ip(request),

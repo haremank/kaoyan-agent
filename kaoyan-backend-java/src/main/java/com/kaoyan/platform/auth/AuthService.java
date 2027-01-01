@@ -9,7 +9,7 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.PreparedStatement;
 import java.sql.Statement;
@@ -31,6 +31,7 @@ public class AuthService {
     private final JwtService jwtService;
     private final SessionService sessionService;
     private final InviteService inviteService;
+    private final TransactionTemplate tx;
     private final Semaphore argon2Permits = new Semaphore(MAX_CONCURRENT_ARGON2, true);
 
     public record AuthResult(String accessToken, long expiresIn, String sessionId, Map<String, Object> user) {}
@@ -40,15 +41,16 @@ public class AuthService {
                        PasswordEncoder passwordEncoder,
                        JwtService jwtService,
                        SessionService sessionService,
-                       InviteService inviteService) {
+                       InviteService inviteService,
+                       org.springframework.transaction.PlatformTransactionManager txManager) {
         this.jdbc = jdbc;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.sessionService = sessionService;
         this.inviteService = inviteService;
+        this.tx = new TransactionTemplate(txManager);
     }
 
-    @Transactional
     public AuthSessionPair login(String username, String password, boolean allowPrivileged,
                                  String userAgent, String clientIp) {
         String key = username.trim().toLowerCase();
@@ -131,7 +133,6 @@ public class AuthService {
         }
     }
 
-    @Transactional
     public AuthSessionPair refresh(String oldRefreshToken) {
         var rotated = sessionService.rotateRefreshToken(oldRefreshToken);
         List<Map<String, Object>> rows = jdbc.queryForList(
@@ -161,7 +162,6 @@ public class AuthService {
         );
     }
 
-    @Transactional
     public AuthSessionPair register(String username, String password, String email,
                                     String inviteCode, String idempotencyKey,
                                     String userAgent, String clientIp) {
@@ -175,43 +175,47 @@ public class AuthService {
         }
         String hash = encodePasswordBounded(password);
 
-        KeyHolder kh = new GeneratedKeyHolder();
-        try {
-            jdbc.update(con -> {
-                PreparedStatement ps = con.prepareStatement(
-                        "INSERT INTO users(username, username_key, password_hash, role, status, token_version, email, email_verified) " +
-                                "VALUES(?, ?, ?, 'USER', 'ACTIVE', 1, ?, 0)",
-                        Statement.RETURN_GENERATED_KEYS);
-                ps.setString(1, cleanUser);
-                ps.setString(2, key);
-                ps.setString(3, hash);
-                ps.setString(4, cleanEmail);
-                return ps;
-            }, kh);
-        } catch (DuplicateKeyException ex) {
-            throw new BizException(HttpStatus.CONFLICT, "DUPLICATE_USER", "用户名已被占用");
-        }
-        Number newIdNum = kh.getKey();
-        if (newIdNum == null) {
-            throw new IllegalStateException("Failed to obtain generated user ID");
-        }
-        long userId = newIdNum.longValue();
-
-        String role = "USER";
-        if (inviteCode != null && !inviteCode.isBlank()) {
-            var redeemed = inviteService.redeemInTx(inviteCode, userId, cleanUser, idempotencyKey);
-            role = redeemed.grantTier();
-            if ("VIP".equals(role) && redeemed.grantDays() > 0) {
-                jdbc.update(
-                        "UPDATE users SET invited_by = ?, role = ?, vip_expires_at = DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL ? DAY) WHERE id = ?",
-                        redeemed.codeHashPrefix(), role, redeemed.grantDays(), userId);
-            } else {
-                jdbc.update("UPDATE users SET invited_by = ?, role = ? WHERE id = ?",
-                        redeemed.codeHashPrefix(), role, userId);
+        Object[] regResult = tx.execute(status -> {
+            KeyHolder kh = new GeneratedKeyHolder();
+            try {
+                jdbc.update(con -> {
+                    PreparedStatement ps = con.prepareStatement(
+                            "INSERT INTO users(username, username_key, password_hash, role, status, token_version, email, email_verified) " +
+                                    "VALUES(?, ?, ?, 'USER', 'ACTIVE', 1, ?, 0)",
+                            Statement.RETURN_GENERATED_KEYS);
+                    ps.setString(1, cleanUser);
+                    ps.setString(2, key);
+                    ps.setString(3, hash);
+                    ps.setString(4, cleanEmail);
+                    return ps;
+                }, kh);
+            } catch (DuplicateKeyException ex) {
+                throw new BizException(HttpStatus.CONFLICT, "DUPLICATE_USER", "用户名已被占用");
             }
-        } else if (inviteService.isInviteRequired()) {
-            throw new BizException(HttpStatus.BAD_REQUEST, "INVITE_REQUIRED", "当前注册需要有效邀请码");
-        }
+            Number newIdNum = kh.getKey();
+            if (newIdNum == null) {
+                throw new IllegalStateException("Failed to obtain generated user ID");
+            }
+            long uid = newIdNum.longValue();
+            String r = "USER";
+            if (inviteCode != null && !inviteCode.isBlank()) {
+                var redeemed = inviteService.redeemInTx(inviteCode, uid, cleanUser, idempotencyKey);
+                r = redeemed.grantTier();
+                if ("VIP".equals(r) && redeemed.grantDays() > 0) {
+                    jdbc.update(
+                            "UPDATE users SET invited_by = ?, role = ?, vip_expires_at = DATE_ADD(CURRENT_TIMESTAMP(3), INTERVAL ? DAY) WHERE id = ?",
+                            redeemed.codeHashPrefix(), r, redeemed.grantDays(), uid);
+                } else {
+                    jdbc.update("UPDATE users SET invited_by = ?, role = ? WHERE id = ?",
+                            redeemed.codeHashPrefix(), r, uid);
+                }
+            } else if (inviteService.isInviteRequired()) {
+                throw new BizException(HttpStatus.BAD_REQUEST, "INVITE_REQUIRED", "当前注册需要有效邀请码");
+            }
+            return new Object[]{uid, r};
+        });
+        long userId = (Long) regResult[0];
+        String role = (String) regResult[1];
 
         // F-R4-07: atomic session + refresh creation.
         var created = sessionService.createSessionWithRefresh(userId, cleanUser, userAgent, clientIp);
@@ -223,7 +227,6 @@ public class AuthService {
         );
     }
 
-    @Transactional
     public void changePassword(long userId, String username, String oldPassword, String newPassword) {
         String currentHash = jdbc.queryForObject(
                 "SELECT password_hash FROM users WHERE id = ?", String.class, userId);
@@ -231,10 +234,12 @@ public class AuthService {
             throw new BizException(HttpStatus.UNAUTHORIZED, "INVALID_CREDENTIALS", "原密码错误");
         }
         String nextHash = encodePasswordBounded(newPassword);
-        jdbc.update("UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?",
-                nextHash, userId);
-        Integer newVer = jdbc.queryForObject(
-                "SELECT token_version FROM users WHERE id = ?", Integer.class, userId);
+        Integer newVer = tx.execute(status -> {
+            jdbc.update("UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?",
+                    nextHash, userId);
+            return jdbc.queryForObject(
+                    "SELECT token_version FROM users WHERE id = ?", Integer.class, userId);
+        });
         sessionService.revokeAllSessions(userId, username, newVer == null ? 2 : newVer);
     }
 }

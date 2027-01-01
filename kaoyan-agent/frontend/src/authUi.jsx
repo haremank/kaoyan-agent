@@ -42,10 +42,12 @@ async function postForm(path, body, auth = false) {
 }
 
 async function saveAuth(d, { clearGuestDid = '' } = {}) {
-  localStorage.setItem('ky_token', d.token)
-  localStorage.setItem('ky_name', d.name || '')
-  localStorage.setItem('ky_tier', d.tier || d.role || 'user')
-  sessionStorage.removeItem('ky_gate')
+  try {
+    localStorage.setItem('ky_token', d.token)
+    localStorage.setItem('ky_name', d.name || '')
+    localStorage.setItem('ky_tier', d.tier || d.role || 'user')
+    sessionStorage.removeItem('ky_gate')
+  } catch { /* ignore private-mode quota errors */ }
   if (clearGuestDid) {
     await clearGuestDeviceData(clearGuestDid, { rotateDevice: false, clearCookie: false })
   }
@@ -134,7 +136,7 @@ function RegisterForm({ deviceId, onDone, authConfig }) {
     if (p.length < 8) { setErr('密码至少 8 位'); return }
     if (p !== p2) { setErr('两次输入的密码不一致'); return }
     if (!emailCode.trim()) { setErr('请先获取并填写邮箱验证码'); return }
-    if (captchaEnabled && !captchaPayload) { setErr('请先完成人机安全验证'); return }
+    if (captchaEnabled && !emSent && !captchaPayload) { setErr('请先完成人机安全验证'); return }
     setBusy(true); setErr('')
     const sendDid = (allowGuest && migrate && deviceId) ? deviceId : ''
     try {

@@ -117,7 +117,7 @@ def rerank_top_n() -> int:
     except ValueError:
         return 24
 
-_YEAR_RE = re.compile(r"(?<!\d)(201[89]|202[0-7])(?!\d)")
+_YEAR_RE = re.compile(r"(?<!\d)(201[89]|202[0-9]|203[0-5])(?!\d)")
 _SCHOOL_STRIP = re.compile(r"(大学|学院|研究院|研究所)$")
 _STOP = {"多少", "请问", "一下", "看看", "历年", "走势", "情况", "如何", "怎么样",
          "对比", "区别", "介绍", "还能", "可以", "应该", "哪些", "什么", "今年", "明年"}
@@ -1144,7 +1144,7 @@ def _calibrate_external_rerank_score(raw_s: float, model_name: str = "") -> floa
     """将不同云端 Rerank API 分数统一校准至 (0,1) 概率空间以对齐 CRAG 阈值（修复 F-04）。"""
     nm = (model_name or os.environ.get("KAUYAN_RERANK_MODEL") or "").lower()
     if "jina" in nm and -1.05 <= raw_s <= 1.05:
-        return max(0.0, min(1.0, (raw_s + 1.0) / 2.0))
+        return max(0.0, min(1.0, (raw_s + 1.0) / 2.0 if raw_s < 0.0 else raw_s))
     if ("qwen" in nm or "yuanbao" in nm) and 0.0 <= raw_s <= 1.0:
         return max(0.0, min(1.0, raw_s))
     if 0.0 <= raw_s <= 1.0 and "bge" not in nm:

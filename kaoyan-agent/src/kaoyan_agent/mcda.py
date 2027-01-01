@@ -69,26 +69,29 @@ def score(candidates: list[dict], *, estimate: int) -> dict:
             continue
         f_scale = float(c.get("full_score_scale") or 500.0)
         sf = max(0.2, f_scale / 500.0)
-        delta = float(estimate) - float(median)   # C0c：真中位可为 x.5，Δ 不截断
-        b = _bucket(delta, f_scale)
-        if b is None:                       # Δ<-15*sf：差距较大，单列不推荐
-            oor_total += 1
-            if len(oor) < MAX_PER_BUCKET:
-                oor.append({**c, "reason": f"预估分低于近三年中位 {round(15 * sf)} 分以上，"
-                                           "差距较大，暂不列入冲/稳/保"})
+        q_raw = c.get("quota")
+        if q_raw is not None and math.isfinite(float(q_raw)) and float(q_raw) <= 0:
+            uncertain.append({**c, "reason": "2027统考名额为0（疑似停招或全推免）"})
             continue
-        # 阶段2 三维（融合预测安全边际、对数名额缩放与不确定性风险罚分）
         fc_q50 = c.get("forecast_raw_q50")
-        if (
+        has_valid_fc = (
             fc_q50 is not None
             and not c.get("forecast_abstain_reason")
             and math.isfinite(float(fc_q50))
-        ):
-            eff_delta = 0.65 * delta + 0.35 * (float(estimate) - float(fc_q50))
-        else:
-            eff_delta = delta
+        )
+        delta = float(estimate) - float(median)   # C0c：真中位可为 x.5，Δ 不截断
+        anchor_delta = (float(estimate) - max(float(median), float(fc_q50))) if has_valid_fc else delta
+        b = _bucket(anchor_delta, f_scale)
+        if b is None:                       # Δ<-15*sf：差距较大，单列不推荐
+            oor_total += 1
+            if len(oor) < MAX_PER_BUCKET:
+                oor.append({**c, "reason": f"预估分低于参考线 {round(15 * sf)} 分以上，"
+                                           "差距较大，暂不列入冲/稳/保"})
+            continue
+        # 阶段2 三维（融合预测安全边际、对数名额缩放与不确定性风险罚分）
+        eff_delta = (0.65 * delta + 0.35 * (float(estimate) - float(fc_q50))) if has_valid_fc else delta
         s_safety = _norm(eff_delta, -15 * sf, 40 * sf)
-        q = c.get("quota")
+        q = q_raw
         s_quota = (
             _norm(math.log1p(max(0.0, float(q))), 0.0, math.log1p(120.0))
             if (q is not None and math.isfinite(float(q))) else None
@@ -164,9 +167,23 @@ def score(candidates: list[dict], *, estimate: int) -> dict:
                               "bucket_candidate": "保"})
             continue
         # M5 / W2 + KY-SEP-P2：改考换课、极小池推免挤压或高涨分冲击 → 禁进「保」，「稳」降级至「冲」
+        _adm_avg = c.get("admitted_avg")
+        _below_adm = (
+            _adm_avg is not None and math.isfinite(float(_adm_avg)) and float(estimate) < float(_adm_avg)
+        )
+        _small_quota = q is not None and math.isfinite(float(q)) and 0 < float(q) <= 3
+        _boom_high = (
+            p_boom is not None
+            and not c.get("forecast_abstain_reason")
+            and math.isfinite(float(p_boom))
+            and float(p_boom) >= 0.22
+        )
         _high_risk = bool(
             c.get("forecast_mcda_forbid_safe")
             or c.get("forecast_abstain_reason") in ("subject_change_huanke", "plan_next<=3")
+            or _small_quota
+            or _boom_high
+            or _below_adm
         )
         if b == "保" and _high_risk:
             uncertain.append({**c, "reason": "存在改考/剧烈波动/小名额池风险，暂禁自动进「保」",

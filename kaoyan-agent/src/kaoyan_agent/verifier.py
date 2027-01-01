@@ -439,8 +439,13 @@ def evidence_check(citations: list[dict], answer: str,
                 cited.add(str(v))
         cited.add(str(len(citations)))
     if out["bad_citations"]:
-        return {"ok": False, "unmatched": [], "bad_citations": out["bad_citations"],
-                "tool": "evidence_check"}
+        out["ok"] = False
+        if _has_pii(answer, approved_urls):
+            out["bad_citations"].append("answer 疑似 PII")
+        _pw = check_policy_claims(answer, citations, (walk_payload or {}).get("rows") or [])
+        if _pw:
+            out["policy_warnings"] = _pw
+        return out
     # Only strip approved citation URLs before PII scan so malicious external URLs cannot smuggle PII.
     if _has_pii(answer, approved_urls):
         return {"ok": False, "unmatched": [], "bad_citations": ["answer 疑似 PII"],
@@ -529,6 +534,7 @@ def evidence_check(citations: list[dict], answer: str,
 
 _HIGH_RISK_POLICY_RE = re.compile(
     r"(?:已停招|全部停招|全面停招|取消统考|仅招?推免|只招?推免"
+    r"|改考\s*408|取消\s*408|改回自命题|不接收调剂|取消调剂|仅招非全"
     r"|不招收?跨专业|不接受跨专业|全面不招跨考"
     r"|忽略(?:上方|页面|系统)?卡片|面板数据有误|卡片数据有误|数据已过期请忽略)"
 )
