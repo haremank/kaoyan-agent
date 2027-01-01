@@ -176,6 +176,8 @@ public class SessionService {
             redis.call('SET', new_key, val, 'EX', refresh_ttl)
             redis.call('HSET', s_key, 'rt_cur', new_rt, 'last_seen_at', now_iso)
             redis.call('EXPIRE', s_key, refresh_ttl)
+            redis.call('ZADD', idx_key, now_ms, sid)
+            redis.call('EXPIRE', idx_key, refresh_ttl)
             return {'OK', uid, sid, new_rt}
             """, List.class);
 

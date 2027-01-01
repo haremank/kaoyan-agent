@@ -176,8 +176,12 @@ export default function ScoreSimulator({
           <div style={{ border: '1px solid var(--ky-border)', borderRadius: 8, padding: 12 }}>
             <div style={{ marginBottom: 8 }}>
               <span>初试满分制：</span>
-              <InputNumber min={100} max={800} step={50} value={fullScore} onChange={v => setFullScore(Number(v || 500))} />
-              <span style={{ marginLeft: 8, color: 'var(--ky-text-muted)' }}>默认 500，300 分制请手动修改</span>
+              <InputNumber min={100} max={800} step={50} value={fullScore} onChange={v => {
+                const next = Number(v || 500)
+                setFullScore(next)
+                setInitScore(s => Math.min(next, Math.max(0, s)))
+              }} />
+              <span style={{ marginLeft: 8, color: 'var(--ky-text-muted)' }}>默认 500（自动识别管综 300，也可手动调整）</span>
             </div>
             <div style={{ marginBottom: 8 }}>
               <span>预估初试总分（满分 {fullScore}）：</span>
@@ -193,8 +197,9 @@ export default function ScoreSimulator({
               </div>
               <div>库内参考录取中位/最低：<strong>{sim.admTarget != null ? `${sim.admTarget} 分` : '暂缺（按参考线+20估算）'}</strong></div>
               <div>复试折算参考需达（百分制）：
-                <strong>{sim.neededRetest == null ? '—' : (sim.neededRetest > 100 ? `不可行（需 ${sim.neededRetest} 分）` : (sim.neededRetest < 0 ? '已超过参考线' : `${sim.neededRetest} 分`))}</strong>
+                <strong>{sim.neededRetest == null ? '—' : (sim.neededRetest > 100 ? `不可行（需 ${sim.neededRetest} 分）` : (sim.neededRetest < 0 ? '已超过参考线（仍需过复试 60 分及格线）' : (sim.neededRetest < 60 ? `${sim.neededRetest} 分（复试低于 60 分通常一票否决，至少须 ≥60）` : `${sim.neededRetest} 分`)))}</strong>
               </div>
+              <div style={{ fontSize: 11, color: 'var(--ky-text-muted)' }}>注：按综合分基准≈参考录取分÷满分×100 粗估，复试分数通常集中在 80–90 分，仅供参考。</div>
             </div>
           </div>
 

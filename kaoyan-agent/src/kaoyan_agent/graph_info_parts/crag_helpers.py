@@ -50,10 +50,15 @@ def crag_grade_rows(
     blob = f"{top.get('title') or ''} {top.get('text') or ''}"
     kws = [
         w
-        for w in ("复试线", "分数线", "复试", "拟录取", "简章", "调剂", "学费", "学制", "培养", "复录")
+        for w in (
+            "复试线", "分数线", "复试", "拟录取", "简章", "调剂", "学费", "学制", "培养", "复录",
+            "停招", "改考", "408", "自命题", "科目", "参考书", "推免", "跨考", "同等学力", "非全日制", "报录比",
+        )
         if w in (query or "")
     ]
-    kw_hit = (not kws) or any(w in blob for w in kws)
+    if not kws:
+        return "AMBIGUOUS"
+    kw_hit = any(w in blob for w in kws)
     if not kw_hit:
         return "INCORRECT"
     if year_ok and mc_ok:

@@ -57,8 +57,9 @@ public class QuotaController {
         int askMin = tiers.isEmpty() ? 20 : ((Number) tiers.get(0).get("ask_per_min")).intValue();
         int askDay = tiers.isEmpty() ? 50 : ((Number) tiers.get(0).get("ask_per_day")).intValue();
 
+        int bonusAskDay = 0;
         List<Map<String, Object>> overrides = jdbc.queryForList(
-                "SELECT ask_per_min, ask_per_day FROM user_limits WHERE user_id = ?", claims.userId());
+                "SELECT ask_per_min, ask_per_day, bonus_ask_day FROM user_limits WHERE user_id = ?", claims.userId());
         if (!overrides.isEmpty()) {
             if (overrides.get(0).get("ask_per_min") != null) {
                 askMin = ((Number) overrides.get(0).get("ask_per_min")).intValue();
@@ -66,14 +67,18 @@ public class QuotaController {
             if (overrides.get(0).get("ask_per_day") != null) {
                 askDay = ((Number) overrides.get(0).get("ask_per_day")).intValue();
             }
+            if (overrides.get(0).get("bonus_ask_day") != null) {
+                bonusAskDay = Math.max(0, ((Number) overrides.get(0).get("bonus_ask_day")).intValue());
+            }
         }
+        int effectiveAskDay = askDay > 0 ? askDay + bonusAskDay : askDay;
         long usedToday = rateLimitService.currentDayUsed("user", claims.subject());
         return Map.of(
                 "tier", claims.tier(),
-                "limits", Map.of("ask_per_min", askMin, "ask_per_day", askDay),
+                "limits", Map.of("ask_per_min", askMin, "ask_per_day", effectiveAskDay, "bonus_ask_day", bonusAskDay),
                 "usage", Map.of(
                         "asks_today", usedToday,
-                        "remaining_today", askDay > 0 ? Math.max(0, askDay - usedToday) : -1
+                        "remaining_today", effectiveAskDay > 0 ? Math.max(0, effectiveAskDay - usedToday) : -1
                 )
         );
     }
