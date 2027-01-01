@@ -39,6 +39,7 @@ class AgentState(TypedDict, total=False):
     province_area: str | None    # 国家线 A/B 区
     tier: str | None             # 院校层级（985/211/双一流）
     school_type: str | None      # 院校类型
+    degree_type: str | None      # 学位类型（学硕/专硕，防混口径）
     study_mode: str | None       # 培养方式（全日制/非全日制）
     duration_years: str | None   # 学制年数（如 "2,3"）
     duration_min: float | None   # 学制下限

@@ -53,6 +53,7 @@ export default function SubscriptionPanel({ onPick }) {
 
   const loadAll = useCallback(async () => {
     setBusy(true)
+    setUnauthStop(false)
     try {
       const [sRes, fRes, tRes] = await Promise.all([
         ky('/api/subscriptions').then(r => (r.ok ? r.json() : { items: [] })),

@@ -68,6 +68,9 @@ def score(candidates: list[dict], *, estimate: int) -> dict:
             uncertain.append({**c, "reason": "缺历史院线"})
             continue
         f_scale = float(c.get("full_score_scale") or 500.0)
+        if float(estimate) > f_scale:  # 500分制估分禁混入300分制管综「保」档
+            uncertain.append({**c, "reason": f"分制不匹配（估分 {estimate} 高于该专业满分 {int(f_scale)}）"})
+            continue
         sf = max(0.2, f_scale / 500.0)
         q_raw = c.get("quota")
         if q_raw is not None and math.isfinite(float(q_raw)) and float(q_raw) <= 0:
@@ -180,7 +183,7 @@ def score(candidates: list[dict], *, estimate: int) -> dict:
         )
         _high_risk = bool(
             c.get("forecast_mcda_forbid_safe")
-            or c.get("forecast_abstain_reason") in ("subject_change_huanke", "plan_next<=3")
+            or c.get("forecast_abstain_reason")
             or _small_quota
             or _boom_high
             or _below_adm

@@ -44,20 +44,30 @@ def register_threads_routes(app, limiter) -> None:
             raise HTTPException(status_code=400, detail="k 至少为 1")
         k = min(int(k), 200)
         with a._db() as con:
-            # R33：先清被截掉消息上的图片（避免孤儿行），再删消息
+            # 仅删除关联被回退 msg_id 的 fact，或会话被清空时全删该会话 fact（零改表，不误伤早期记忆）。
+            rew_ids = [r[0] for r in con.execute(
+                "SELECT id FROM thread_messages WHERE thread_id=? ORDER BY id DESC LIMIT ?",
+                (thread_id, k)).fetchall()]
             con.execute(
                 "DELETE FROM thread_images WHERE msg_id IN "
-                "(SELECT id FROM thread_messages WHERE thread_id=?"
-                " ORDER BY id DESC LIMIT ?)", (thread_id, k))
+                "(SELECT id FROM thread_messages WHERE thread_id=? ORDER BY id DESC LIMIT ?)",
+                (thread_id, k))
             con.execute(
                 "DELETE FROM thread_messages WHERE id IN "
-                "(SELECT id FROM thread_messages WHERE thread_id=?"
-                " ORDER BY id DESC LIMIT ?)", (thread_id, k))
-            # MEM-LLM-20261122-01 S3（agy D4）：回退轮关联 fact 一并清理，
-            # 防被用户回退的错误事实残留（note 是用户显式数据，不动）。
-            con.execute(
-                "DELETE FROM user_memory WHERE owner=? AND kind='fact'"
-                " AND src_thread=?", (a._owner(request), thread_id))
+                "(SELECT id FROM thread_messages WHERE thread_id=? ORDER BY id DESC LIMIT ?)",
+                (thread_id, k))
+            left_after = con.execute(
+                "SELECT count(*) FROM thread_messages WHERE thread_id=?", (thread_id,)).fetchone()[0]
+            if not left_after:
+                con.execute(
+                    "DELETE FROM user_memory WHERE owner=? AND kind='fact' AND src_thread=?",
+                    (a._owner(request), thread_id))
+            elif rew_ids:
+                for mid in rew_ids:
+                    con.execute(
+                        "DELETE FROM user_memory WHERE owner=? AND kind='fact' AND src_thread=?"
+                        " AND (meta_json LIKE ? OR meta_json LIKE ?)",
+                        (a._owner(request), thread_id, f'%"msg_id": {mid}%', f'%"msg_id":{mid}%'))
         with a._THREAD_LOCK:
             mem = a._THREADS.get(thread_id)
             if mem and mem.get("history"):
@@ -71,18 +81,20 @@ def register_threads_routes(app, limiter) -> None:
         with a._db() as con:
             left = con.execute("SELECT count(*) FROM thread_messages WHERE thread_id=?",
                                (thread_id,)).fetchone()[0]
-            last = con.execute(
+            hist_u = con.execute(
                 "SELECT content FROM thread_messages WHERE thread_id=? AND role='user'"
-                " ORDER BY id DESC LIMIT 1", (thread_id,)).fetchone()
+                " ORDER BY id DESC LIMIT 3", (thread_id,)).fetchall()
         slots: dict = {}
-        if left and last:
-            try:
-                r = a._router_node({"question": last[0]})
-                if not r.get("multi_schools"):
-                    slots = {key: r.get(key) for key in a._SLOT_KEYS
-                             if r.get(key) is not None}
-            except Exception:
-                slots = {}
+        if left and hist_u:
+            for row in reversed(hist_u):
+                try:
+                    r = a._router_node({"question": row[0]})
+                    if not r.get("multi_schools"):
+                        for key in a._SLOT_KEYS:
+                            if r.get(key) is not None:
+                                slots[key] = r.get(key)
+                except Exception:
+                    continue
         from datetime import datetime, timezone
         now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with a._db() as con:

@@ -50,8 +50,10 @@ public class WatchlistController {
     @GetMapping("/api/watchlist")
     public Map<String, Object> list(@AuthenticationPrincipal JwtService.VerifiedClaims claims) {
         List<Map<String, Object>> items = jdbc.queryForList(
-                "SELECT id, bucket, school, major_code, major_name, exam_year, target_score, note, updated_at " +
-                        "FROM user_watchlist WHERE user_id = ? ORDER BY FIELD(bucket,'REACH','MATCH','SAFE'), updated_at DESC",
+                "SELECT w.id, w.bucket, w.school, w.major_code, w.major_name, w.exam_year, w.target_score, w.note, w.updated_at, " +
+                        "EXISTS(SELECT 1 FROM subscriptions s WHERE s.user_id = w.user_id AND s.kind = 'school' " +
+                        "AND s.school = w.school AND s.major_code = w.major_code AND s.exam_year = w.exam_year) AS subscribed " +
+                        "FROM user_watchlist w WHERE w.user_id = ? ORDER BY FIELD(w.bucket,'REACH','MATCH','SAFE'), w.updated_at DESC",
                 claims.userId());
         return Map.of("items", items);
     }
@@ -100,6 +102,10 @@ public class WatchlistController {
                     "INSERT IGNORE INTO subscriptions(user_id, kind, school, major_code, exam_year, topic) " +
                             "VALUES(?, 'school', ?, ?, ?, '')",
                     claims.userId(), school, majorCode, year);
+        } else if (Boolean.FALSE.equals(body.subscribeNotices())) {
+            jdbc.update(
+                    "DELETE FROM subscriptions WHERE user_id = ? AND kind = 'school' AND school = ? AND major_code = ? AND exam_year = ?",
+                    claims.userId(), school, majorCode, year);
         }
         return Map.of("ok", true);
     }
@@ -108,7 +114,19 @@ public class WatchlistController {
     public Map<String, Object> delete(
             @AuthenticationPrincipal JwtService.VerifiedClaims claims,
             @PathVariable long id) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT school, major_code, exam_year FROM user_watchlist WHERE id = ? AND user_id = ?",
+                id, claims.userId());
         int deleted = jdbc.update("DELETE FROM user_watchlist WHERE id = ? AND user_id = ?", id, claims.userId());
+        if (deleted > 0 && !rows.isEmpty()) {
+            var r = rows.get(0);
+            jdbc.update(
+                    "DELETE FROM subscriptions WHERE user_id = ? AND kind = 'school' AND school = ? AND major_code = ? AND exam_year = ?",
+                    claims.userId(),
+                    String.valueOf(r.get("school")),
+                    String.valueOf(r.get("major_code") == null ? "" : r.get("major_code")),
+                    ((Number) r.get("exam_year")).intValue());
+        }
         return Map.of("ok", deleted > 0);
     }
 

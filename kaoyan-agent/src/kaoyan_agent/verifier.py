@@ -403,6 +403,8 @@ def evidence_check(citations: list[dict], answer: str,
         out["scoped_mismatches"] = scoped
     if not citations and any(ch.isdigit() for ch in answer):
         out.update(ok=False, unmatched=[v for _, _, v in scoped], bad_citations=["无引用但答案含数字"])
+        if _has_pii(answer, set()): out["bad_citations"].append("answer 疑似 PII")
+        if (_pw := check_policy_claims(answer, [], (walk_payload or {}).get("rows") or [])): out["policy_warnings"] = _pw
         if walk_payload and "user_query" in walk_payload:
             # Runtime still needs the ungrounded values to sanitize the answer.
             out["unmatched"].extend(m.group(1) for m in re.finditer(
@@ -448,8 +450,9 @@ def evidence_check(citations: list[dict], answer: str,
         return out
     # Only strip approved citation URLs before PII scan so malicious external URLs cannot smuggle PII.
     if _has_pii(answer, approved_urls):
-        return {"ok": False, "unmatched": [], "bad_citations": ["answer 疑似 PII"],
-                "tool": "evidence_check"}
+        out.update(ok=False, bad_citations=["answer 疑似 PII"])
+        if (_pw := check_policy_claims(answer, citations, (walk_payload or {}).get("rows") or [])): out["policy_warnings"] = _pw
+        return out
     if walk_payload:
         cited |= _walk_numbers(walk_payload)
         # 判例编号只认引擎显式 disclosures，不认答案或任意字符串自述。

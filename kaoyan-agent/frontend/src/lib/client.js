@@ -54,7 +54,7 @@ function _handle401Reload() {
   _safeLsDel('ky_name')
   _safeLsDel('ky_tier')
   _safeLsDel('ky_platform_jwt')
-  sessionStorage.removeItem('ky_gate')
+  try { sessionStorage.removeItem('ky_gate') } catch { /* ignore */ }
   try { fetch('/api/v2/auth/logout', { method: 'POST', credentials: 'include', keepalive: true }).catch(() => {}) } catch { /* ignore */ }
   location.reload()
 }
@@ -83,12 +83,12 @@ export async function ky(url, opt = {}) {
   const { _guestRetried, ...fetchOpt } = opt
   const r = await fetch(url, { ...fetchOpt, headers: { ...(fetchOpt.headers || {}), 'X-Client-Id': _cid() } })
   // R43：账号被停用/改密后旧 token 失效 → 清凭证回 gate，而不是反复弹错（2s 节流防并行风暴）
-  if (r.status === 401 && localStorage.getItem('ky_token')) {
+  if (r.status === 401 && _safeLsGet('ky_token')) {
     _handle401Reload()
     return r
   }
   // F-06：游客 12h 签名过期 → 单飞 ALTCHA 续签后原地重放一次，不清空草稿与状态
-  if (r.status === 401 && !localStorage.getItem('ky_token') && !_guestRetried && _renewHandler) {
+  if (r.status === 401 && !_safeLsGet('ky_token') && !_guestRetried && _renewHandler) {
     let body = null
     try {
       body = r.clone ? await r.clone().json() : null
@@ -150,13 +150,13 @@ export async function kyJson(url, opt = {}) {
 
 export async function kyForm(path, body, { auth = false } = {}) {
   const headers = { 'Content-Type': 'application/x-www-form-urlencoded' }
-  if (auth) headers['X-Client-Id'] = localStorage.getItem('ky_token') || ''
+  if (auth) headers['X-Client-Id'] = _safeLsGet('ky_token') || ''
   const r = await fetch(path, {
     method: 'POST',
     headers,
     body: new URLSearchParams(body).toString(),
   })
-  if (auth && r.status === 401 && localStorage.getItem('ky_token')) {
+  if (auth && r.status === 401 && _safeLsGet('ky_token')) {
     _handle401Reload()
   }
   const j = await r.json().catch(() => ({}))

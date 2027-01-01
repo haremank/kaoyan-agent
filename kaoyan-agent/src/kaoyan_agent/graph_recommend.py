@@ -19,11 +19,8 @@ def _g():
     from . import graph
     return graph
 
-# R41a（规格盲审 R5）：裸三位数会把专业代码当分数（「华科 408 有什么建议」不追问
-# 预估分）。只认「NNN分」或带明确分数语境的「大概/考了/估分 350」。
-_SCORE_GIVEN_RE = re.compile(
-    r"(?<!\d)([2-6]\d{2})\s*分(?!数线)|"
-    r"(?:考了|考到|估分|估了|预估|大概|大约|预计|约)\s*([2-6]\d{2})(?!\d)")
+_SUBJ_CODE_NEG = r"(?!(?:199|201|204|301|302|303|306|307|311|312|313|314|315|396|397|398|408|431|432|434)(?!\d))"
+_SCORE_GIVEN_RE = re.compile(r"(?<!\d)(1\d{2}|[2-4]\d{2}|500)\s*分(?!数线)|(?:考了|考到|估分|估了|预估|大概|大约|预计|约)\s*(?!211(?!\d)|985(?!\d))" + _SUBJ_CODE_NEG + r"(1\d{2}|[2-4]\d{2}|500)(?!\d|院校|学校|高校|大学|人|名|个|所|年|专业|数学|英语|联考|综合|统考)")
 
 
 # ============ W5g：择校推荐 MCDA（PLAN-KAOYAN-W5G-20261129-01） ============
@@ -666,8 +663,8 @@ def school_recommend_node(state: AgentState) -> AgentState:
         if m:
             est = int(m[1] or m[2])
         else:
-            # 兼容旧问法「我考350」；裸考408有明确的统考科目含义。
-            m = re.search(r"我考\s*(?!408)([2-6]\d{2})(?!\d)", q)
+            # 兼容旧问法「我考350」；严格限制 <=500 且排除常见统考科目码。
+            m = re.search(r"我考\s*" + _SUBJ_CODE_NEG + r"(1\d{2}|[2-4]\d{2}|500)(?!\d|数学|英语|联考|综合|统考)", q)
             est = int(m[1]) if m else None
     cands, stats = _recommend_candidates(q, est)
     if est is None and _is_boom_bust_ranking_intent(q):

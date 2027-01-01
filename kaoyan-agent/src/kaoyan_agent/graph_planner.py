@@ -46,16 +46,16 @@ _PLANNER_SYSTEM = (
     "3. 分数区分总分（score_min/score_max，一般 200-450）和超国家线分差（w_min/w_max，如 W 20-50）；「350分左右」可拆为 340-360。\n"
     "4. region 可多选七大区（逗号分隔如 \"华东,华北\"），具体省市填 province（可多选逗号分隔如 \"北京,上海\"），A区/B区填 province_area（\"A\"/\"B\"/\"A,B\"），层级填 tier（\"985,211\"）。\n"
     "5. major_category 可多选门类或大类名称（逗号分隔如 \"计算机,电子信息\"、\"统计大类\"）；具体专业关键词填 major_keyword；6位/4位代码填 major_code。若用户只问某个大类下有哪些专业可选（如「我想考统计大类，有哪些专业可以选择」），设 action=\"faceted_search\"，填 major_category=\"stat\"（或\"统计大类\"），major_keyword 留 null、schools 留 []。\n"
-    "6. 考试科目填 subject_term（如「运筹学」「408」「11408」「22408」「运筹学,数一」）；若上下文 `prev_faceted` 非空且当前问句只是**追加或收窄条件**（如「学费低于两万的专业有哪些」「华东地区的呢」「只看非全」），未更换学校或大类且未说「不限专业/重查」，必须**继承保留 `prev_faceted` 中的 major_category/major_keyword/地区等前提条件**并叠加新条件。\n"
+    "6. 考试科目填 subject_term（如「运筹学」「408」「11408」「22408」「运筹学,数一」）；若上下文 `prev_faceted` 非空且当前问句只是**追加或收窄条件**（如「学费低于两万的专业有哪些」「华东地区的呢」「只看非全」「只看专硕」），未更换学校或大类且未说「不限专业/重查」，必须**继承保留 `prev_faceted` 中的 major_category/major_keyword/degree_type 等前提条件**并叠加新条件；但若用户**切换地区**（如给出新 province 则清空旧 region/province_area，给出新 region 则清空旧 province）。\n"
     "7. 若用户按「2027新开专业/专业建立年份/首次招录年份」筛选，填 first_year_min / first_year_max（如2027新开专业填 2027/2027）。\n"
-    "8. 培养方式填 study_mode（\"全日制\" / \"非全日制\" / \"全日制,非全日制\"）；学制年制填 duration_years（如 \"2,3\"）或区间 duration_min/duration_max；学费筛选（元/年，仅筛选区间/上限时才填，纯问「学费多少」留 null）填 tuition_min / tuition_max。\n"
+    "8. 培养方式填 study_mode（\"全日制\" / \"非全日制\" / \"全日制,非全日制\"）；学位类型填 degree_type（\"学硕\" / \"专硕\"，不限留 null）；学制年制填 duration_years（如 \"2,3\"）或区间 duration_min/duration_max；学费筛选（元/年，仅筛选区间/上限时才填，纯问「学费多少」留 null）填 tuition_min / tuition_max。\n"
     "9. 若用户要求对比不同专业/不同科目，设 `compare_cross_subject=true`。\n"
     "10. 若问句已给出 6 位专业代码（如 1453S1/085411），`major_keyword` 必须置 `null`（不要把口语专业名填进 major_keyword）；仅问难度/好不好考/值不值得等主观判断、且句中无分数线/科目/学费等数据维度时，`action` 设为 `judge`；单校同时问考试科目/考哪些内容/分数线等数据维度且叠加难度对比时，`action` 设为 `lookup`（数据维度优先）。\n"
     "11. `rewritten_intent` 用简洁一句话总结你理解的用户真实需求（查询与自由对话均必填）。\n\n"
     "只输出 JSON：\n"
     '{"action":"lookup","schools":[],"region":null,"province":null,"province_area":null,'
     '"tier":null,"major_category":null,"major_keyword":null,"major_code":null,'
-    '"subject_term":null,"study_mode":null,"duration_years":null,"duration_min":null,"duration_max":null,'
+    '"subject_term":null,"degree_type":null,"study_mode":null,"duration_years":null,"duration_min":null,"duration_max":null,'
     '"tuition_min":null,"tuition_max":null,"score_min":null,"score_max":null,"w_min":null,"w_max":null,'
     '"year":null,"year_from":null,"year_to":null,"first_year_min":null,"first_year_max":null,'
     '"dimensions":[],"compare_cross_subject":false,"unknown_school":false,"clarify_question":null,'

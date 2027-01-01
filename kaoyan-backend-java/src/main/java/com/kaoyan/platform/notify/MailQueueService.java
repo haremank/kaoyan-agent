@@ -12,6 +12,8 @@ import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.net.URI;
@@ -19,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
@@ -40,6 +43,8 @@ public class MailQueueService {
     private final JavaMailSenderImpl mailSender;
     private final String fromAddress;
     private final AtomicLong mailDeadCount = new AtomicLong(0);
+    private final ConcurrentHashMap<String, Long> recipientLastSentMs = new ConcurrentHashMap<>();
+    private static final long RECIPIENT_COOLDOWN_MS = 60_000L;
 
     public MailQueueService(
             JdbcTemplate jdbc,
@@ -127,11 +132,23 @@ public class MailQueueService {
                 "INSERT INTO mail_outbox_jobs(job_id, to_email, template, vars_json, status, last_error) VALUES(?,?,?,CAST(? AS JSON),'QUEUED',?)",
                 jobId, toEmail, template, enriched, initialError);
         if (enabled) {
-            try {
-                mailExecutor.execute(() -> dispatchNow(jobId, toEmail, subject, body));
-            } catch (RejectedExecutionException rex) {
-                jdbc.update("UPDATE mail_outbox_jobs SET status = 'RETRY', last_error = 'ExecutorFull' WHERE job_id = ?", jobId);
-                log.warn("mailExecutor saturated; jobId={} marked RETRY for scheduled consumer", jobId);
+            Runnable submit = () -> {
+                try {
+                    mailExecutor.execute(() -> dispatchNow(jobId, toEmail, subject, body));
+                } catch (RejectedExecutionException rex) {
+                    jdbc.update("UPDATE mail_outbox_jobs SET status = 'RETRY', last_error = 'ExecutorFull' WHERE job_id = ?", jobId);
+                    log.warn("mailExecutor saturated; jobId={} marked RETRY for scheduled consumer", jobId);
+                }
+            };
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        submit.run();
+                    }
+                });
+            } else {
+                submit.run();
             }
         }
         return jobId;
@@ -144,6 +161,10 @@ public class MailQueueService {
     @Scheduled(fixedDelay = 30_000L, initialDelay = 30_000L)
     public void retryPendingJobs() {
         if (!enabled) return;
+        // Expire stale backlog older than 48h to avoid bursting obsolete notifications after mail downtime.
+        jdbc.update(
+                "UPDATE mail_outbox_jobs SET status = 'DEAD', last_error = 'Expired48h' " +
+                        "WHERE status IN ('QUEUED','RETRY') AND updated_at < DATE_SUB(CURRENT_TIMESTAMP(3), INTERVAL 48 HOUR)");
         List<Long> ids = jdbc.queryForList(
                 "SELECT id FROM mail_outbox_jobs " +
                         "WHERE status IN ('QUEUED','RETRY') " +
@@ -189,6 +210,13 @@ public class MailQueueService {
             log.debug("Mail disabled; queued jobId={} recorded without SMTP send", jobId);
             return;
         }
+        long now = System.currentTimeMillis();
+        String rKey = toEmail == null ? "" : toEmail.trim().toLowerCase();
+        Long last = recipientLastSentMs.get(rKey);
+        if (last != null && now - last < RECIPIENT_COOLDOWN_MS) {
+            jdbc.update("UPDATE mail_outbox_jobs SET status = 'RETRY', last_error = 'RateCooldown' WHERE job_id = ?", jobId);
+            return;
+        }
         try {
             SimpleMailMessage msg = new SimpleMailMessage();
             msg.setFrom(fromAddress);
@@ -196,6 +224,8 @@ public class MailQueueService {
             msg.setSubject(subject);
             msg.setText(body);
             mailSender.send(msg);
+            if (recipientLastSentMs.size() > 2000) recipientLastSentMs.clear();
+            recipientLastSentMs.put(rKey, System.currentTimeMillis());
             jdbc.update("UPDATE mail_outbox_jobs SET status = 'SENT', attempts = attempts + 1, last_error = NULL WHERE job_id = ?", jobId);
         } catch (Exception e) {
             jdbc.update(

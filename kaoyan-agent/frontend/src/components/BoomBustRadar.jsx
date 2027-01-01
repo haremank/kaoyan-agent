@@ -65,14 +65,16 @@ export default function BoomBustRadar({
   const [busy, setBusy] = useState(false)
   const [data, setData] = useState(null)
   const [err, setErr] = useState('')
+  const [ready, setReady] = useState(false)
   const isMobile = useIsMobile()   // S3：窄屏筛选栏纵向堆叠、Select 撑满、表格高度收窄
   useEffect(() => {
-    if (!open) return
+    if (!open) { setReady(false); return }
     setMode(initialMode)
     setOnly408(initialExam408)
     setMajorPrefix(initialMajorPrefix)
     setTier(initialTier)
     setArea(initialArea)
+    setReady(true)
   }, [open, initialMode, initialExam408, initialMajorPrefix, initialTier, initialArea])
   const [isDark, setIsDark] = useState(
     () => typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark',
@@ -104,7 +106,7 @@ export default function BoomBustRadar({
   }), [onSimulate])
 
   useEffect(() => {
-    if (!open) return undefined
+    if (!open || !ready) return undefined
     let alive = true
     setBusy(true)
     setErr('')
@@ -120,17 +122,18 @@ export default function BoomBustRadar({
     if (tier) p.set('tier', tier)
     if (area) p.set('province_area', area)
 
-    ky(`/api/forecast/rankings?${p.toString()}`)
+    const ac = new AbortController()
+    ky(`/api/forecast/rankings?${p.toString()}`, { signal: ac.signal })
       .then(async (r) => {
         const j = await r.json().catch(() => ({}))
         if (!r.ok) throw new Error(j?.detail || `HTTP ${r.status}`)
         return j
       })
       .then((j) => { if (alive) setData(j) })
-      .catch((e) => { if (alive) setErr(e?.message || '加载失败') })
+      .catch((e) => { if (alive && e?.name !== 'AbortError') setErr(e?.message || '加载失败') })
       .finally(() => { if (alive) setBusy(false) })
-    return () => { alive = false }
-  }, [open, mode, only408, majorPrefix, tier, area, excludeSwap, excludeSuspect])
+    return () => { alive = false; ac.abort() }
+  }, [open, ready, mode, only408, majorPrefix, tier, area, excludeSwap, excludeSuspect])
 
   const cols = [
     {
@@ -278,7 +281,7 @@ export default function BoomBustRadar({
       onCancel={onClose}
       footer={null}
       width={980}
-      title="2027 真爆冷 / 暴热院校概率筛选榜（M7 v5 双轨校准）"
+      title="2027 真爆冷 / 暴热院校概率筛选榜（风险校准版）"
       data-testid="boom-bust-radar-modal"
     >
       <div style={{
@@ -310,10 +313,10 @@ export default function BoomBustRadar({
       <div style={{ fontSize: 12, color: 'var(--ky-text-dim)', marginBottom: 8 }}>
         <b>口径说明：</b>
         {mode === 'bust'
-          ? '真爆冷 = 跌破本校历史常态中位下沿 μ - max(12, 1.5σ_EB)（已剔除单纯高位回归均值）'
+          ? '真爆冷 = 低于本校近几年常态波动下沿（已剔除单纯高位回落）'
           : (mode === 'boom'
-            ? '真暴热 = 突破本校历史常态中位上沿 μ + max(12, 1.5σ_EB)（高分撞车风险）'
-            : '双尾剧震 = 预测区间宽度（IQR）最大')}
+            ? '真暴热 = 高于本校近几年常态波动上沿（高分撞车风险较高）'
+            : '双尾剧震 = 预测分数区间跨度最大（分数线起伏剧烈）')}
         {' · '}共命中 <b>{data?.total_matched ?? 0}</b> 个有效单元
         {mode === 'bust' && excludeSuspect && data?.suspect_skipped > 0
           ? `（已滤除 ${data.suspect_skipped} 个缩招/极小名额/口径跳变异常）`

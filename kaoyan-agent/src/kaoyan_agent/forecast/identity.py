@@ -23,6 +23,7 @@ from typing import Any
 
 _CACHE: dict[tuple[str, int, int, int, int], str] = {}
 _CONTENT_CACHE: dict[tuple[str, int, int, int, int], str] = {}
+_CONTENT_INFLIGHT: dict[tuple[str, int, int, int, int], threading.Event] = {}
 _LOCK = threading.Lock()
 _MASK256 = (1 << 256) - 1
 
@@ -100,12 +101,23 @@ def catalog_content_sha256(path: str | Path) -> str | None:
 
     视图（`v_*`）只哈希 DDL 文本（其源表已全在列表中），避免重复扫描聚合视图。"""
     p = Path(path)
+    ev = None
+    owner = False
     try:
         key = _file_and_wal_key(p)
         with _LOCK:
             hit = _CONTENT_CACHE.get(key)
-        if hit:
-            return hit
+            if hit:
+                return hit
+            ev = _CONTENT_INFLIGHT.get(key)
+            if ev is None:
+                ev = threading.Event()
+                _CONTENT_INFLIGHT[key] = ev
+                owner = True
+        if not owner:
+            ev.wait(timeout=15.0)
+            with _LOCK:
+                return _CONTENT_CACHE.get(key)
         h = hashlib.sha256()
         con = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True)
         try:
@@ -146,6 +158,11 @@ def catalog_content_sha256(path: str | Path) -> str | None:
         return digest
     except (OSError, sqlite3.Error):
         return None
+    finally:
+        if owner and ev is not None:
+            with _LOCK:
+                _CONTENT_INFLIGHT.pop(key, None)
+            ev.set()
 
 
 def _meta_build(con: sqlite3.Connection) -> dict[str, str]:

@@ -41,8 +41,8 @@ from ..regions import (
 
 _log = logging.getLogger("kaoyan.subject")
 
-_COVERAGE_NOTE = ("科目结构化数据覆盖 2027 招生计划（约 875 校）；"
-                  "部分校未公布科目（约 2% 计划行）。")
+_COVERAGE_NOTE = ("科目结构化数据覆盖 2027 招生计划（约 875/1,108 校，约 79%）；"
+                  "未收录院校请单校核查官网目录，部分计划行未公布科目（约 2%）。")
 
 _MAX_NAMES = 12          # matched_names 上限（SQL LIKE 数量同步受限）
 _MAX_PAGE = 50           # page_size 硬上限（防一次性全量拉取）
@@ -63,6 +63,8 @@ def _normalize(term: str) -> str:
 
 # ---- 科目解析缓存（库路径+mtime 双键失效；容量有界） --------------------
 
+import threading as _threading
+_IDX_LOCK = _threading.Lock()
 _NAME_IDX: dict[str, set[str]] = {}       # code → {科目名}（全库唯一命名检验用）
 _ALL_NAMES: set[str] = set()              # 全部科目名（归一化二次匹配用）
 _IDX_KEY: tuple = ()                      # (db路径, mtime)——多库并存（测试 fixture）防串缓存
@@ -80,8 +82,9 @@ def _code_name_index(db: Path) -> tuple[dict[str, set[str]], set[str]]:
     except OSError:
         mtime = 0.0
     key = (str(db), mtime)
-    if _IDX_KEY == key and _NAME_IDX:
-        return _NAME_IDX, _ALL_NAMES
+    with _IDX_LOCK:
+        if _IDX_KEY == key and _NAME_IDX:
+            return _NAME_IDX, _ALL_NAMES
     idx: dict[str, set[str]] = {}
     names: set[str] = set()
     try:
@@ -136,8 +139,9 @@ def _code_name_index(db: Path) -> tuple[dict[str, set[str]], set[str]]:
     except sqlite3.Error as e:
         _log.warning("subject index scan failed: %r", e)
         return {}, set()
-    _NAME_IDX, _ALL_NAMES, _IDX_KEY = idx, names, key
-    return _NAME_IDX, _ALL_NAMES
+    with _IDX_LOCK:
+        _NAME_IDX, _ALL_NAMES, _IDX_KEY = idx, names, key
+        return _NAME_IDX, _ALL_NAMES
 
 
 def resolve_subject(term: str, db: Path | None = None) -> dict:

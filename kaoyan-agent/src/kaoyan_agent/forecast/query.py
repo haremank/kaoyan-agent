@@ -113,16 +113,14 @@ def _load_ranking_catalog_meta(catalog_target: Path, target_year: int):
                 "is_dycl": int(is_dycl or 0) == 1,
             }
         try:
-            for uid, mc, codes in cat_con.execute(
-                "SELECT university_id, major_code, MAX(exam_subject_codes)"
-                " FROM fact_plan_2027"
-                " WHERE exam_subject_codes IS NOT NULL AND length(exam_subject_codes) > 0"
-                " GROUP BY university_id, major_code"
+            for uid, mc, codes, has_408 in cat_con.execute(
+                "SELECT university_id, major_code, MAX(exam_subject_codes), MAX(CASE WHEN exam_subject_codes LIKE '%408%' THEN 1 ELSE 0 END)"
+                " FROM fact_plan_2027 WHERE exam_subject_codes IS NOT NULL AND length(exam_subject_codes) > 0 GROUP BY university_id, major_code"
             ).fetchall():
                 k2 = (int(uid), str(mc or ""))
                 cs = str(codes or "")
                 subj_by_pair[k2] = cs
-                if "408" in cs:
+                if int(has_408 or 0) == 1:
                     pairs_408.add(k2)
         except sqlite3.Error:
             pass
