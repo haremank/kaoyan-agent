@@ -41,6 +41,13 @@ export default function PlatformHub({ open, onClose }: PlatformHubProps) {
   const [wlForm] = Form.useForm()
   const [fbForm] = Form.useForm()
 
+  useEffect(() => {
+    if (open) {
+      const latest = getPlatformToken()
+      if (latest && latest !== token) setToken(latest)
+    }
+  }, [open, token])
+
   const clearLocalSessionState = useCallback(() => {
     setPlatformToken('')
     setToken('')
@@ -100,7 +107,7 @@ export default function PlatformHub({ open, onClose }: PlatformHubProps) {
       const res = await platformApi.login(values.username, values.password)
       setPlatformToken(res.accessToken)
       setToken(res.accessToken)
-      message.success(`已连接云端控制面：${res.user.name}`)
+      message.success(`已登录个人志愿本：${res.user.name}`)
     } catch (e) {
       message.error(e instanceof Error ? e.message : '登录失败')
     } finally {
@@ -110,6 +117,11 @@ export default function PlatformHub({ open, onClose }: PlatformHubProps) {
 
   const handleLogout = async () => {
     try { await platformApi.logout() } catch { /* ignore */ }
+    try {
+      localStorage.removeItem('ky_token')
+      localStorage.removeItem('ky_name')
+      localStorage.removeItem('ky_tier')
+    } catch { /* ignore */ }
     clearLocalSessionState()
   }
 
@@ -177,7 +189,7 @@ export default function PlatformHub({ open, onClose }: PlatformHubProps) {
 
   return (
     <Drawer
-      title="云端工作台（志愿 · 反馈 · 设备）"
+      title="个人志愿本（志愿 · 反馈 · 设备）"
       open={open}
       onClose={onClose}
       width={Math.min(680, typeof window !== 'undefined' ? window.innerWidth : 680)}

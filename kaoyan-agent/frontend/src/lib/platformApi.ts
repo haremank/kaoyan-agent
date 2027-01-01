@@ -60,9 +60,16 @@ export interface LimitsSummary {
 
 const TOKEN_KEY = 'ky_platform_jwt'
 
+function _looksLikeJwt(v: string): boolean {
+  return Boolean(v && !v.startsWith('t:') && !v.startsWith('g1.') && !v.startsWith('d:') && v.split('.').length === 3)
+}
+
 export function getPlatformToken(): string {
   try {
-    return localStorage.getItem(TOKEN_KEY) || ''
+    const direct = localStorage.getItem(TOKEN_KEY) || ''
+    if (direct) return direct
+    const shared = localStorage.getItem('ky_token') || ''
+    return _looksLikeJwt(shared) ? shared : ''
   } catch {
     return ''
   }
@@ -70,8 +77,15 @@ export function getPlatformToken(): string {
 
 export function setPlatformToken(token: string): void {
   try {
-    if (token) localStorage.setItem(TOKEN_KEY, token)
-    else localStorage.removeItem(TOKEN_KEY)
+    if (token) {
+      localStorage.setItem(TOKEN_KEY, token)
+      const curMain = localStorage.getItem('ky_token') || ''
+      if (!curMain || _looksLikeJwt(curMain)) {
+        localStorage.setItem('ky_token', token)
+      }
+    } else {
+      localStorage.removeItem(TOKEN_KEY)
+    }
   } catch {
     // ignore storage errors
   }
@@ -195,11 +209,20 @@ async function reqJson<T>(path: string, init: RequestInit = {}, allowRetry = tru
   return data as T
 }
 
+export async function tryRefreshPlatformToken(expiredToken: string): Promise<string> {
+  return tryRefresh(expiredToken)
+}
+
 export const platformApi = {
   login: (username: string, password: string) =>
     reqJson<AuthResponse>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
+    }),
+  register: (payload: { username: string; password: string; email?: string; inviteCode?: string }) =>
+    reqJson<AuthResponse>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
   logout: async () => {
     // F-R4-06: advance authEpoch synchronously BEFORE network await so any in-flight refresh cannot resurrect the token.
