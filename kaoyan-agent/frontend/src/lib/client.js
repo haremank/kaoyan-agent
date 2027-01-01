@@ -39,6 +39,10 @@ export function _safeUrl(u) {
 const _RELOAD_GUARD_KEY = 'ky_reload_ts'
 let _reloadPending = false
 
+function _isJavaJwt(val) {
+  return Boolean(val && !val.startsWith('t:') && !val.startsWith('g1.') && !val.startsWith('d:') && val.split('.').length === 3 && val.length >= 40)
+}
+
 function _handle401Reload() {
   if (_reloadPending) return
   try {
@@ -82,8 +86,18 @@ export async function renewGuestSessionOnce() {
 export async function ky(url, opt = {}) {
   const { _guestRetried, ...fetchOpt } = opt
   const r = await fetch(url, { ...fetchOpt, headers: { ...(fetchOpt.headers || {}), 'X-Client-Id': _cid() } })
-  // R43：账号被停用/改密后旧 token 失效 → 清凭证回 gate，而不是反复弹错（2s 节流防并行风暴）
-  if (r.status === 401 && _safeLsGet('ky_token')) {
+  // R43 + Wave 4: Java RS256 Access JWT (15m TTL) silently refreshes via HttpOnly cookie before falling back to logout.
+  const tokNow = _safeLsGet('ky_token') || ''
+  if (r.status === 401 && tokNow) {
+    if (_isJavaJwt(tokNow) && !opt._jwtRetried) {
+      try {
+        const { tryRefreshPlatformToken } = await import('./platformApi')
+        const nextTok = await tryRefreshPlatformToken(tokNow)
+        if (nextTok) {
+          return fetch(url, { ...fetchOpt, headers: { ...(fetchOpt.headers || {}), 'X-Client-Id': nextTok } })
+        }
+      } catch { /* fall through to reload */ }
+    }
     _handle401Reload()
     return r
   }

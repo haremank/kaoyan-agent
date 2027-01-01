@@ -41,11 +41,19 @@ async function postForm(path, body, auth = false) {
   return kyForm(path, body, { auth })
 }
 
+function _isJavaJwt(val) {
+  return Boolean(val && !val.startsWith('t:') && !val.startsWith('g1.') && !val.startsWith('d:') && val.split('.').length === 3)
+}
+
 async function saveAuth(d, { clearGuestDid = '' } = {}) {
   try {
-    localStorage.setItem('ky_token', d.token)
-    localStorage.setItem('ky_name', d.name || '')
-    localStorage.setItem('ky_tier', d.tier || d.role || 'user')
+    const tok = String(d.token || d.accessToken || '')
+    const rawRole = String(d.tier || d.role || d.user?.role || 'user').toLowerCase()
+    const normTier = rawRole === 'super_admin' ? 'admin' : rawRole
+    localStorage.setItem('ky_token', tok)
+    if (_isJavaJwt(tok)) localStorage.setItem('ky_platform_jwt', tok)
+    localStorage.setItem('ky_name', d.name || d.user?.name || '')
+    localStorage.setItem('ky_tier', normTier)
     sessionStorage.removeItem('ky_gate')
   } catch { /* ignore private-mode quota errors */ }
   if (clearGuestDid) {
@@ -67,8 +75,36 @@ function LoginForm({ deviceId, onDone, allowGuest = false }) {
     setBusy(true); setErr('')
     const sendDid = (allowGuest && migrate && deviceId) ? deviceId : ''
     try {
-      const d = await postForm('/api/auth/login',
-        { username: u.trim(), password: p, device_id: sendDid })
+      // Single-SSOT cutover: authenticate exclusively against Java MySQL (/api/v2/auth/login).
+      const resp = await fetch('/api/v2/auth/login', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: u.trim(), password: p }),
+      })
+      const body = await resp.json().catch(() => ({}))
+      if (!resp.ok) {
+        throw new Error(body?.message || body?.detail || `登录失败（${resp.status}）`)
+      }
+      const rawRole = String(body?.user?.role || 'USER').toLowerCase()
+      const d = {
+        token: body.accessToken,
+        name: body?.user?.name || u.trim(),
+        role: rawRole === 'super_admin' ? 'admin' : rawRole,
+        tier: rawRole === 'super_admin' ? 'admin' : rawRole,
+      }
+      if (sendDid && d.token) {
+        try {
+          await fetch('/api/auth/migrate-device', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'X-Client-Id': d.token,
+            },
+            body: new URLSearchParams({ device_id: sendDid }).toString(),
+          })
+        } catch { /* non-blocking guest migration */ }
+      }
       if (onDone) onDone(d, { clearGuestDid: sendDid }); else await saveAuth(d, { clearGuestDid: sendDid })
     } catch (e2) { setErr(ERR(e2)) } finally { setBusy(false) }
   }
