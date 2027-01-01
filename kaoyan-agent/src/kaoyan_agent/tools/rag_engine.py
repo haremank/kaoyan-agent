@@ -1191,7 +1191,7 @@ def _rerank_candidates(
             return candidates, meta
     # F-04 FIX: 默认 smart 表格感知截断，不再强行 plain_240 腰斩表头后专业数据
     tbl_mode = (os.environ.get("KAUYAN_RERANK_TABLE_MODE") or "smart").strip().lower()
-    docs = [_prepare_rerank_text(c.get("text") or "", query=query, table_mode=tbl_mode) for c in pool]
+    docs = [_prepare_rerank_text(((f"[{c.get('year')}] " if c.get("year") else "") + (f"{c.get('title')}\n" if c.get("title") else "") + (c.get("text") or "")).strip(), query=query, table_mode=tbl_mode) for c in pool]
     default_to = "0.75" if mode == "external" else "1.2"
     try:
         to_s = float(os.environ.get("KAUYAN_RAG_RERANK_TIMEOUT") or default_to)

@@ -38,6 +38,8 @@ def crag_grade_rows(
 
     year_ok = year is None or str(top.get("year")) == str(year)
     mc_ok = not major_code or source_major_code(top) == str(major_code)
+    blob = f"{top.get('title') or ''} {top.get('text') or ''}"
+    high_risk_kws = [w for w in ("停招", "改考", "408", "调剂", "不接收调剂", "仅招非全", "推免") if w in (query or "")]
     thr = crag_score_min()
     rr = top.get("rerank_score")
     if rr is not None:
@@ -45,9 +47,10 @@ def crag_grade_rows(
         if sc < thr * 0.55:
             return "INCORRECT"
         if sc >= thr and year_ok and mc_ok:
+            if high_risk_kws and not any(w in blob for w in high_risk_kws):
+                return "AMBIGUOUS"
             return "CORRECT"
         return "AMBIGUOUS"
-    blob = f"{top.get('title') or ''} {top.get('text') or ''}"
     kws = [
         w
         for w in (

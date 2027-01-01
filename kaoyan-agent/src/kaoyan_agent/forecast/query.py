@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import config
-from .identity import forecast_meta, identity_status
+from .identity import _file_and_wal_key, forecast_meta, identity_status
 
 DISCIPLINE_SCOPE = "08*"
 DISCLAIMER = (
@@ -72,7 +72,7 @@ def _connect_ro(path: Path) -> sqlite3.Connection:
 
 _RANKING_LOCK = threading.Lock()
 _RANKING_INFLIGHT: dict[tuple[Any, ...], threading.Event] = {}
-_RANKING_META_CACHE: dict[tuple[str, int, int, int], tuple[dict[int, dict[str, Any]], dict[tuple[int, str], str], set[tuple[int, str]]]] = {}
+_RANKING_META_CACHE: dict[tuple[Any, ...], tuple[dict[int, dict[str, Any]], dict[tuple[int, str], str], set[tuple[int, str]]]] = {}
 _RANKING_RESULT_CACHE: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
 _RANKING_RESULT_CACHE_MAX = 128
 
@@ -88,8 +88,8 @@ def _file_stamp(path: Path) -> tuple[str, int, int]:
 def _load_ranking_catalog_meta(catalog_target: Path, target_year: int):
     if not catalog_target.is_file():
         return {}, {}, set()
-    st = catalog_target.stat()
-    ck = (str(catalog_target.resolve()), int(st.st_mtime_ns), int(st.st_size), int(target_year))
+    try: ck = (*_file_and_wal_key(catalog_target), int(target_year))
+    except OSError: return {}, {}, set()
     with _RANKING_LOCK:
         hit = _RANKING_META_CACHE.get(ck)
     if hit is not None:
@@ -136,10 +136,11 @@ def _load_ranking_catalog_meta(catalog_target: Path, target_year: int):
     finally:
         cat_con.close()
     val = (school_meta, subj_by_pair, pairs_408)
-    with _RANKING_LOCK:
-        if len(_RANKING_META_CACHE) > 8:
-            _RANKING_META_CACHE.clear()
-        _RANKING_META_CACHE[ck] = val
+    if school_meta:  # Never permanently cache empty results after transient SQLite errors.
+        with _RANKING_LOCK:
+            if len(_RANKING_META_CACHE) > 8:
+                _RANKING_META_CACHE.clear()
+            _RANKING_META_CACHE[ck] = val
     return val
 
 
