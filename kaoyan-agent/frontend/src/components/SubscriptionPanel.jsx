@@ -56,7 +56,10 @@ export default function SubscriptionPanel({ onPick }) {
     setUnauthStop(false)
     try {
       const [sRes, fRes, tRes] = await Promise.all([
-        ky('/api/subscriptions').then(r => (r.ok ? r.json() : { items: [] })),
+        ky('/api/subscriptions').then(r => {
+          if (r.status === 401 || r.status === 403) { setUnauthStop(true); return { items: [] } }
+          return r.ok ? r.json() : { items: [] }
+        }),
         ky('/api/feed?limit=30').then(r => (r.ok ? r.json() : { items: [] })),
         ky('/api/feed?today=1&limit=15').then(r => (r.ok ? r.json() : { items: [] })),
       ])
@@ -96,6 +99,8 @@ export default function SubscriptionPanel({ onPick }) {
       return
     }
     try {
+      const _now = new Date()
+      const _defYear = (_now.getMonth() + 1 === 12 && _now.getDate() >= 26) ? _now.getFullYear() + 2 : _now.getFullYear() + 1
       const r = await ky('/api/subscriptions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -103,7 +108,7 @@ export default function SubscriptionPanel({ onPick }) {
           kind: mc ? 'school_major' : (sch ? 'school' : 'topic'),
           school: sch,
           major_code: mc,
-          year: 2027,
+          year: _defYear,
           topic: tp,
         }),
       })
@@ -127,8 +132,12 @@ export default function SubscriptionPanel({ onPick }) {
       const r = await ky(`/api/subscriptions/${id}`, { method: 'DELETE' })
       if (r.ok) {
         setSubs(prev => prev.filter(x => x.id !== id))
+      } else {
+        message.error(`移除订阅失败（${r.status}）`)
       }
-    } catch { /* ignore */ }
+    } catch {
+      message.error('网络异常，未能移除订阅')
+    }
   }
 
   const groupFeedItems = (items) => {

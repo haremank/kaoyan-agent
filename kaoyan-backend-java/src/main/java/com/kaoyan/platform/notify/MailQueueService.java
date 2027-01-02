@@ -8,8 +8,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mail.SimpleMailMessage;
+import jakarta.mail.internet.MimeMessage;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
+import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -110,6 +111,18 @@ public class MailQueueService {
     }
 
     public String enqueue(String toEmail, String template, String varsJson, String subject, String body) {
+        return enqueueIdempotent(null, toEmail, template, varsJson, subject, body);
+    }
+
+    public String enqueueIdempotent(String bizIdemKey, String toEmail, String template, String varsJson, String subject, String body) {
+        String cleanKey = (bizIdemKey == null || bizIdemKey.isBlank()) ? null : bizIdemKey.trim();
+        if (cleanKey != null) {
+            List<String> existing = jdbc.queryForList(
+                    "SELECT job_id FROM mail_outbox_jobs WHERE biz_idem_key = ?", String.class, cleanKey);
+            if (!existing.isEmpty()) {
+                return existing.get(0);
+            }
+        }
         String jobId = "mail_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         Map<String, Object> mergedVars = new java.util.LinkedHashMap<>();
         if (varsJson != null && !varsJson.isBlank()) {
@@ -128,9 +141,16 @@ public class MailQueueService {
             enriched = "{}";
         }
         String initialError = enabled ? "DISPATCHING" : null;
-        jdbc.update(
-                "INSERT INTO mail_outbox_jobs(job_id, to_email, template, vars_json, status, last_error) VALUES(?,?,?,CAST(? AS JSON),'QUEUED',?)",
-                jobId, toEmail, template, enriched, initialError);
+        try {
+            jdbc.update(
+                    "INSERT INTO mail_outbox_jobs(job_id, biz_idem_key, to_email, template, vars_json, status, last_error) VALUES(?,?,?,?,CAST(? AS JSON),'QUEUED',?)",
+                    jobId, cleanKey, toEmail, template, enriched, initialError);
+        } catch (org.springframework.dao.DuplicateKeyException dup) {
+            if (cleanKey != null) {
+                return jdbc.queryForObject("SELECT job_id FROM mail_outbox_jobs WHERE biz_idem_key = ?", String.class, cleanKey);
+            }
+            throw dup;
+        }
         if (enabled) {
             Runnable submit = () -> {
                 try {
@@ -218,12 +238,16 @@ public class MailQueueService {
             return;
         }
         try {
-            SimpleMailMessage msg = new SimpleMailMessage();
-            msg.setFrom(fromAddress);
-            msg.setTo(toEmail);
-            msg.setSubject(subject);
-            msg.setText(body);
-            mailSender.send(msg);
+            MimeMessage mime = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(mime, false, "UTF-8");
+            helper.setFrom(fromAddress);
+            helper.setTo(toEmail);
+            helper.setSubject(subject);
+            helper.setText(body, false);
+            if (fromAddress != null && !fromAddress.isBlank()) {
+                mime.addHeader("List-Unsubscribe", "<mailto:" + fromAddress + "?subject=unsubscribe>");
+            }
+            mailSender.send(mime);
             if (recipientLastSentMs.size() > 2000) recipientLastSentMs.clear();
             recipientLastSentMs.put(rKey, System.currentTimeMillis());
             jdbc.update("UPDATE mail_outbox_jobs SET status = 'SENT', attempts = attempts + 1, last_error = NULL WHERE job_id = ?", jobId);

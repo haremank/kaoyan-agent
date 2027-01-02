@@ -51,7 +51,7 @@ async function _consumeSse(resp, dispatch, idleTimeoutMs = 45000) {
       new Promise((_, reject) => {
         timer = setTimeout(() => {
           reader.cancel().catch(() => {})
-          reject(new TypeError('SSE 读取超时，正在尝试重连'))
+          reject(new TypeError('网络波动导致连接中断，请点击重试'))
         }, idleTimeoutMs)
       }),
     ]).finally(() => { if (timer) clearTimeout(timer) })
@@ -192,7 +192,7 @@ async function askStream(question, h, opts = {}) {
           throw await _readErr(r, '请求失败')
         }
         await _consumeSse(r, dispatch)
-      }, { signal: opts.signal, retries: 2, baseMs: 500, shouldRetry: (e) => !e?.__fatal && e?.name !== 'AbortError' })
+      }, { tries: 2, base: 500, signal: opts.signal })
       return
     }
     // S3：断点续传带指数退避（500ms→1s→… ，共 3 次）。lastId 由 dispatch 回调持续更新，

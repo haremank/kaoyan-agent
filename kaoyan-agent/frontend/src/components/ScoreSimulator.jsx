@@ -66,25 +66,37 @@ export default function ScoreSimulator({
   const admTop = detail?.admission?.[0] || null
   const snap = forecast?.items?.[0] || null
 
+  const subsAbortRef = React.useRef(null)
+  useEffect(() => {
+    return () => { subsAbortRef.current?.abort() }
+  }, [school, mc, open])
+
   const loadSubstitutes = () => {
-    if (!mc || subsBusy) return
+    if (!mc) return
+    subsAbortRef.current?.abort()
+    const ac = new AbortController()
+    subsAbortRef.current = ac
+    const reqKey = `${school}|${mc}`
     setSubsBusy(true)
-    ky(`/api/substitutes?school=${encodeURIComponent(school)}&major_code=${encodeURIComponent(mc)}&limit=6`)
+    ky(`/api/substitutes?school=${encodeURIComponent(school)}&major_code=${encodeURIComponent(mc)}&limit=6`, { signal: ac.signal })
       .then(r => (r.ok ? r.json() : null))
-      .then(d => { if (d) setSubs(d) })
+      .then(d => {
+        if (!ac.signal.aborted && reqKey === `${school}|${mc}` && d) setSubs(d)
+      })
       .catch(() => null)
-      .finally(() => setSubsBusy(false))
+      .finally(() => { if (!ac.signal.aborted) setSubsBusy(false) })
   }
 
   const sim = useMemo(() => {
     const w1 = (100 - retestWeight) / 100
     const w2 = retestWeight / 100
     const gap = latestLine != null ? Math.round((initScore - latestLine) * 10) / 10 : null
-    // 初试按用户确认的满分制换算百分制（0-100）；无录取中位/最低时按参考线+20兜底估算。
+    // 初试按用户确认的满分制换算百分制（0-100）；无录取中位/最低时按满分制 4%（300→+12, 500→+20）兜底估算。
     const admTarget = admTop?.admitted_median ?? admTop?.admitted_min ?? null
+    const effOffset = fullScore === 300 ? 12 : 20
     const effTarget = admTarget != null
       ? Number(admTarget)
-      : (latestLine != null ? Math.min(fullScore, latestLine + 20) : null)
+      : (latestLine != null ? Math.min(fullScore, latestLine + effOffset) : null)
     const baselineComp = effTarget != null && fullScore > 0
       ? (effTarget / fullScore) * 100 * w1 + assumedRetestAvg * w2
       : null

@@ -20,8 +20,13 @@ const PREFIX_OPTS = [
   { value: '0812', label: '0812 计算机科学与技术' },
   { value: '0835', label: '0835 软件工程' },
   { value: '0839', label: '0839 网络空间安全' },
-  { value: '1251', label: '1251 工商管理 (199)' },
   { value: '0251', label: '0251 金融专硕' },
+  { value: '0351', label: '0351 法律硕士' },
+  { value: '0451', label: '0451 教育硕士' },
+  { value: '0552', label: '0552 新闻与传播' },
+  { value: '10', label: '10 医学门类' },
+  { value: '1251', label: '1251 工商管理 (199)' },
+  { value: '1253', label: '1253 会计专硕 (MPAcc)' },
 ]
 
 const TIER_OPTS = [
@@ -39,9 +44,9 @@ const AREA_OPTS = [
 ]
 
 const MODE_OPTS = [
-  { value: 'bust', label: <span><Snowflake size={12} className="ky-ic" /> 真爆冷榜（破常态下沿）</span> },
-  { value: 'boom', label: <span><Flame size={12} className="ky-ic" /> 真暴热榜（破常态上沿）</span> },
-  { value: 'volatile', label: <span><Activity size={12} className="ky-ic" /> 双尾剧震榜（IQR↓）</span> },
+  { value: 'bust', label: <span><Snowflake size={12} className="ky-ic" /> 爆冷榜（有降分空间）</span> },
+  { value: 'boom', label: <span><Flame size={12} className="ky-ic" /> 暴热榜（有涨分风险）</span> },
+  { value: 'volatile', label: <span><Activity size={12} className="ky-ic" /> 大起大落预警榜（波动大）</span> },
 ]
 
 export default function BoomBustRadar({

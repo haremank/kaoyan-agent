@@ -127,19 +127,21 @@ def register_ask_routes(rt) -> None:
                              "X-Accel-Buffering": "no"})
         _lim_kwargs = {"ip": _api()._client_ip(request),
                        "ephemeral_path": _api()._ephemeral_target()}
-        # Global budget circuit breaker runs AFTER idempotency replay so already-started/cached requests stay accessible.
+        # Global budget circuit breaker runs AFTER idempotency replay so cached/in-flight requests stay accessible.
         from .. import slo_guard as _slo
-        if _slo.COST_GUARD.should_shed_guest() and (
-            not owner.startswith("u:") or ((_api()._auth_user(owner) or {}).get("role") not in ("vip", "admin"))
-        ):
+        _u_row = (_api()._auth_user(owner) or {}) if owner.startswith("u:") else {}
+        _u_role, _vip_exp = str(_u_row.get("role") or "").lower(), str(_u_row.get("vip_expires_at") or "").strip()
+        _is_active_vip = _u_role in ("vip", "admin", "super_admin")
+        if _u_role == "vip" and _vip_exp:
+            from datetime import datetime as _dt, timezone as _tz
+            try:
+                _e = _dt.fromisoformat(_vip_exp.replace("Z", "+00:00"))
+                _is_active_vip = (_e if _e.tzinfo else _e.replace(tzinfo=_tz.utc)) >= _dt.now(_tz.utc)
+            except ValueError: _is_active_vip = False
+        if _slo.COST_GUARD.should_shed_guest() and not _is_active_vip:
             _api()._metrics_bump("limited")
-            return JSONResponse(
-                {"detail": "今日 AI 生成预算已达上限，请先使用免 Token 的结构化查分/榜单功能，或明日再试。"},
-                status_code=429,
-                headers={"Retry-After": "300", "X-Request-ID": rid, "X-Budget-Shed": "1",
-                         "X-Fallback-Mode": "structured_only",
-                         **({"X-Upgrade-Required": "1"} if not owner.startswith("u:") else {})},
-            )
+            _msg = "今日普通用户 AI 生成高峰预算已满，您仍可无限使用结构化查分/榜单，或升级 VIP 享受专属通道。" if owner.startswith("u:") else "今日 AI 生成预算已达上限，请先使用免 Token 的结构化查分/榜单功能，或登录/开通 VIP 后继续。"
+            return JSONResponse({"detail": _msg}, status_code=429, headers={"Retry-After": "300", "X-Request-ID": rid, "X-Budget-Shed": "1", "X-Fallback-Mode": "structured_only", "X-Upgrade-Required": "1"})
         _guest_iat = getattr(request.state, "guest_iat", None)
         if _guest_iat is not None:
             # Only guest owners carry a captcha freshness stamp; keep the

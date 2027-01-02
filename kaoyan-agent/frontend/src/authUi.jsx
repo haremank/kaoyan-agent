@@ -11,7 +11,7 @@ import { clearGuestDeviceData } from './lib/guestStore'
 const ERR = (e) => String(e?.message || e || '操作失败')
 
 function useAuthConfig() {
-  const [cfg, setCfg] = useState({ allow_guest: false, require_invite: true, captcha: { enabled: true } })
+  const [cfg, setCfg] = useState({ allow_guest: false, require_invite: true, captcha: { enabled: true }, loaded: false })
   useEffect(() => {
     let alive = true
     fetchAuthConfig().then((j) => {
@@ -20,8 +20,9 @@ function useAuthConfig() {
         allow_guest: j.allow_guest === true,
         require_invite: j.require_invite !== false,
         captcha: j.captcha || { enabled: true },
+        loaded: true,
       })
-    }).catch(() => {})
+    }).catch(() => { if (alive) setCfg((prev) => ({ ...prev, loaded: true })) })
     return () => { alive = false }
   }, [])
   return cfg
@@ -134,58 +135,63 @@ function LoginForm({ deviceId, onDone, allowGuest = false }) {
 function RegisterForm({ deviceId, onDone, authConfig }) {
   const allowGuest = authConfig?.allow_guest === true
   const requireInvite = authConfig?.require_invite !== false
-  const captchaEnabled = authConfig?.captcha?.enabled !== false
+  const [username, setUsername] = useState('')
   const [code, setCode] = useState('')
   const [p, setP] = useState('')
   const [p2, setP2] = useState('')
   const [em, setEm] = useState('')
-  const [emailCode, setEmailCode] = useState('')
-  const [emSent, setEmSent] = useState(false)
-  const [captchaPayload, setCaptchaPayload] = useState('')
-  const [captchaReset, setCaptchaReset] = useState(0)
-  const [cooldown, startCooldown] = useCooldown(60)
   const [migrate, setMigrate] = useState(true)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const sendEmailCode = async () => {
-    setErr('')
-    if (!em.trim()) { setErr('请填写邮箱'); return }
-    if (captchaEnabled && !captchaPayload) { setErr('请先完成人机安全验证'); return }
-    setBusy(true)
-    try {
-      await postForm('/api/account/email/register-code', {
-        email: em.trim(),
-        captcha_payload: captchaPayload,
-      })
-      setEmSent(true)
-      startCooldown()
-      if (captchaEnabled) setCaptchaReset((n) => n + 1)
-    } catch (e2) {
-      setErr(ERR(e2))
-      if (captchaEnabled) setCaptchaReset((n) => n + 1)
-    } finally { setBusy(false) }
-  }
   const submit = async (e) => {
     e?.preventDefault()
+    const cleanUser = username.trim()
+    if (cleanUser.length < 3 || cleanUser.length > 20) { setErr('用户名需为 3–20 个字符'); return }
     if (requireInvite && !code.trim()) { setErr('请填写邀请码'); return }
     if (!em.trim()) { setErr('请填写邮箱'); return }
     if (p.length < 8) { setErr('密码至少 8 位'); return }
     if (p !== p2) { setErr('两次输入的密码不一致'); return }
-    if (!emailCode.trim()) { setErr('请先获取并填写邮箱验证码'); return }
-    if (captchaEnabled && !emSent && !captchaPayload) { setErr('请先完成人机安全验证'); return }
     setBusy(true); setErr('')
     const sendDid = (allowGuest && migrate && deviceId) ? deviceId : ''
     try {
-      const d = await postForm('/api/auth/register', {
-        password: p, invite_code: code.trim(),
-        email: em.trim(), email_code: emailCode.trim(),
-        captcha_payload: captchaPayload,
-        device_id: sendDid,
+      // Wave 6 Single-SSOT cutover: register exclusively against Java MySQL (/api/v2/auth/register).
+      const resp = await fetch('/api/v2/auth/register', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: cleanUser,
+          password: p,
+          email: em.trim(),
+          inviteCode: code.trim() || undefined,
+        }),
       })
+      const body = await resp.json().catch(() => ({}))
+      if (!resp.ok) {
+        throw new Error(body?.message || body?.detail || `注册失败（${resp.status}）`)
+      }
+      const rawRole = String(body?.user?.role || 'USER').toLowerCase()
+      const d = {
+        token: body.accessToken,
+        name: body?.user?.name || cleanUser,
+        role: rawRole === 'super_admin' ? 'admin' : rawRole,
+        tier: rawRole === 'super_admin' ? 'admin' : rawRole,
+      }
+      if (sendDid && d.token) {
+        try {
+          await fetch('/api/auth/migrate-device', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'X-Client-Id': d.token,
+            },
+            body: new URLSearchParams({ device_id: sendDid }).toString(),
+          })
+        } catch { /* non-blocking guest migration */ }
+      }
       if (onDone) onDone(d, { clearGuestDid: sendDid }); else await saveAuth(d, { clearGuestDid: sendDid })
     } catch (e2) {
       setErr(ERR(e2))
-      if (captchaEnabled) setCaptchaReset((n) => n + 1)
     } finally { setBusy(false) }
   }
   return (
@@ -194,7 +200,9 @@ function RegisterForm({ deviceId, onDone, authConfig }) {
         <Input size="large" placeholder="邀请码（如 ABCDE-FGHJK）"
                value={code} onChange={(e) => setCode(e.target.value)} />
       ) : null}
-      <Input size="large" type="email" placeholder="邮箱（作为登录账号与密码找回凭证）"
+      <Input size="large" placeholder="用户名（3–20 位，用于登录）"
+             autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} />
+      <Input size="large" type="email" placeholder="邮箱（用于找回密码与动态提醒）"
              autoComplete="email" value={em} onChange={(e) => setEm(e.target.value)} />
       <Input.Password size="large" placeholder="密码（至少 8 位）"
                       autoComplete="new-password" value={p}
@@ -202,16 +210,6 @@ function RegisterForm({ deviceId, onDone, authConfig }) {
       <Input.Password size="large" placeholder="再输一次密码"
                       autoComplete="new-password" value={p2}
                       onChange={(e) => setP2(e.target.value)} />
-      {captchaEnabled ? (
-        <CaptchaWidget authConfig={authConfig} onChange={setCaptchaPayload} resetKey={captchaReset} />
-      ) : null}
-      <Button block onClick={sendEmailCode} disabled={cooldown > 0} loading={busy && !emSent}>
-        {cooldown > 0 ? `重新发送验证码 (${cooldown}s)` : (emSent ? '重新发送邮箱验证码' : '发送邮箱验证码')}
-      </Button>
-      {emSent ? (
-        <Input size="large" placeholder="邮箱验证码（10 分钟内有效）" value={emailCode}
-               onChange={(e) => setEmailCode(e.target.value)} />
-      ) : null}
       {allowGuest && deviceId ? (
         <Checkbox checked={migrate} onChange={(e) => setMigrate(e.target.checked)}>
           把这台设备的游客会话带到账号
@@ -219,7 +217,7 @@ function RegisterForm({ deviceId, onDone, authConfig }) {
       ) : null}
       {err ? <Alert type="error" showIcon message={err} /> : null}
       <Button type="primary" size="large" htmlType="submit" block loading={busy}>
-        邮箱注册并登录
+        注册并登录
       </Button>
     </form>
   )

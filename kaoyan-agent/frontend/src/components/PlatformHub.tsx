@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Button, Drawer, Form, Input, InputNumber, Select, Space, Switch,
+  Alert, Button, Drawer, Form, Input, InputNumber, Select, Space, Switch,
   Table, Tabs, Tag, Typography, message,
 } from 'antd'
 import { Bookmark, ShieldCheck, MessageSquareWarning, LogOut, Trash2 } from 'lucide-react'
@@ -44,13 +44,19 @@ export default function PlatformHub({ open, onClose }: PlatformHubProps) {
   useEffect(() => {
     if (open) {
       const latest = getPlatformToken()
-      if (latest && latest !== token) setToken(latest)
+      if (latest !== token) setToken(latest)
     }
   }, [open, token])
 
   const clearLocalSessionState = useCallback(() => {
     setPlatformToken('')
     setToken('')
+    try {
+      localStorage.removeItem('ky_token')
+      localStorage.removeItem('ky_name')
+      localStorage.removeItem('ky_tier')
+      window.dispatchEvent(new CustomEvent('ky-auth-change'))
+    } catch { /* ignore */ }
     qc.removeQueries({ queryKey: ['platform'] })
   }, [qc])
 
@@ -63,7 +69,7 @@ export default function PlatformHub({ open, onClose }: PlatformHubProps) {
     message.error(e instanceof Error ? e.message : fallback)
   }, [clearLocalSessionState])
 
-  const { data: hubData, isFetching: busy, refetch } = useQuery({
+  const { data: hubData, isFetching: busy, isError: hubError, error: hubErrObj, refetch } = useQuery({
     queryKey: ['platform', 'hub', token],
     enabled: Boolean(open && token),
     staleTime: 30_000,
@@ -135,7 +141,7 @@ export default function PlatformHub({ open, onClose }: PlatformHubProps) {
     subscribeNotices?: boolean
   }) => {
     try {
-      await platformApi.upsertWatchlist({ ...v, examYear: 2027 })
+      await platformApi.upsertWatchlist({ ...v, examYear: new Date().getMonth() + 1 === 12 && new Date().getDate() >= 26 ? new Date().getFullYear() + 2 : new Date().getFullYear() + 1 })
       wlForm.resetFields()
       message.success('已加入个人志愿清单')
       await loadAll()
@@ -162,7 +168,7 @@ export default function PlatformHub({ open, onClose }: PlatformHubProps) {
     summary?: string
   }) => {
     try {
-      const res = await platformApi.submitFeedback({ ...v, examYear: 2027 })
+      const res = await platformApi.submitFeedback({ ...v, examYear: new Date().getMonth() + 1 === 12 && new Date().getDate() >= 26 ? new Date().getFullYear() + 2 : new Date().getFullYear() + 1 })
       fbForm.resetFields()
       message.success(`已立案：${res.ticket_id}`)
       await loadAll()
@@ -216,6 +222,16 @@ export default function PlatformHub({ open, onClose }: PlatformHubProps) {
         </div>
       ) : (
         <>
+          {hubError && (
+            <Alert
+              type="error"
+              showIcon
+              style={{ marginBottom: 12 }}
+              message="个人志愿本加载失败"
+              description={hubErrObj instanceof Error ? hubErrObj.message : '网络异常，请重试'}
+              action={<Button size="small" onClick={() => loadAll()}>重试</Button>}
+            />
+          )}
           {limits && (
             <Space style={{ marginBottom: 12 }} wrap>
               <Tag color="blue">等级：{limits.tier.toUpperCase()}</Tag>

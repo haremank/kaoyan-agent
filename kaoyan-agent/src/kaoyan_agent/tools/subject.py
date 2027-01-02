@@ -73,73 +73,67 @@ _IDX_KEY: tuple = ()                      # (db路径, mtime)——多库并存�
 def _code_name_index(db: Path) -> tuple[dict[str, set[str]], set[str]]:
     """全科目字典扫描 → (code→names 索引, 全部科目名集)。
 
-    19,456 行一次性解析（首次 ~0.3s，之后零 SQL）；只存唯一 (code,name) 对
-    与科目名集合（各数千级，实测 5,787 名），不存逐组合 JSON——内存换解析
-    正确性，量级可控。底座换库 mtime 失效重建。"""
+    Wave 6：复用 `_file_and_wal_key` 感知 `-wal` 变更，并在锁内双检避免冷启动并发重扫 19,456 行。"""
     global _NAME_IDX, _ALL_NAMES, _IDX_KEY
-    try:
-        mtime = db.stat().st_mtime
-    except OSError:
-        mtime = 0.0
-    key = (str(db), mtime)
+    from ..forecast.identity import _file_and_wal_key
+    key = _file_and_wal_key(db)
     with _IDX_LOCK:
         if _IDX_KEY == key and _NAME_IDX:
             return _NAME_IDX, _ALL_NAMES
-    idx: dict[str, set[str]] = {}
-    names: set[str] = set()
-    try:
-        con = _connect_ro(db)
+        idx: dict[str, set[str]] = {}
+        names: set[str] = set()
         try:
-            tbls = {
-                r[0]
-                for r in con.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'"
-                    " AND name IN ('dim_subject_vocab','dim_subject_dict_item')"
-                ).fetchall()
-            }
-            if "dim_subject_vocab" in tbls:
-                for code, name in con.execute(
-                    "SELECT subject_code, subject_name FROM dim_subject_vocab"
-                ):
-                    n = str(name or "").strip()
-                    if not n or n == "无":
-                        continue
-                    names.add(n)
-                    c = str(code or "").strip()
-                    if c:
-                        idx.setdefault(c, set()).add(n)
-            elif "dim_subject_dict_item" in tbls:
-                for code, name in con.execute(
-                    "SELECT DISTINCT subject_code, subject_name FROM dim_subject_dict_item"
-                ):
-                    n = str(name or "").strip()
-                    if not n or n == "无":
-                        continue
-                    names.add(n)
-                    c = str(code or "").strip()
-                    if c:
-                        idx.setdefault(c, set()).add(n)
-            else:
-                rows = con.execute(
-                    "SELECT exam_subjects_json FROM dim_subject_dict").fetchall()
-                for (raw,) in rows:
-                    try:
-                        for x in json.loads(raw or "[]"):
-                            code = str(x.get("code") or "").strip()
-                            name = str(x.get("name") or "").strip()
-                            if not name or name == "无":
-                                continue
-                            names.add(name)
-                            if code and code != "--":
-                                idx.setdefault(code, set()).add(name)
-                    except (ValueError, TypeError):
-                        continue
-        finally:
-            _close_ro(con, db)
-    except sqlite3.Error as e:
-        _log.warning("subject index scan failed: %r", e)
-        return {}, set()
-    with _IDX_LOCK:
+            con = _connect_ro(db)
+            try:
+                tbls = {
+                    r[0]
+                    for r in con.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                        " AND name IN ('dim_subject_vocab','dim_subject_dict_item')"
+                    ).fetchall()
+                }
+                if "dim_subject_vocab" in tbls:
+                    for code, name in con.execute(
+                        "SELECT subject_code, subject_name FROM dim_subject_vocab"
+                    ):
+                        n = str(name or "").strip()
+                        if not n or n == "无":
+                            continue
+                        names.add(n)
+                        c = str(code or "").strip()
+                        if c:
+                            idx.setdefault(c, set()).add(n)
+                elif "dim_subject_dict_item" in tbls:
+                    for code, name in con.execute(
+                        "SELECT DISTINCT subject_code, subject_name FROM dim_subject_dict_item"
+                    ):
+                        n = str(name or "").strip()
+                        if not n or n == "无":
+                            continue
+                        names.add(n)
+                        c = str(code or "").strip()
+                        if c:
+                            idx.setdefault(c, set()).add(n)
+                else:
+                    rows = con.execute(
+                        "SELECT exam_subjects_json FROM dim_subject_dict").fetchall()
+                    for (raw,) in rows:
+                        try:
+                            for x in json.loads(raw or "[]"):
+                                code = str(x.get("code") or "").strip()
+                                name = str(x.get("name") or "").strip()
+                                if not name or name == "无":
+                                    continue
+                                names.add(name)
+                                if code and code != "--":
+                                    idx.setdefault(code, set()).add(name)
+                        except (ValueError, TypeError):
+                            continue
+            finally:
+                _close_ro(con, db)
+        except sqlite3.Error as e:
+            _log.warning("subject index scan failed: %r", e)
+            return {}, set()
         _NAME_IDX, _ALL_NAMES, _IDX_KEY = idx, names, key
         return _NAME_IDX, _ALL_NAMES
 

@@ -1503,6 +1503,7 @@ def _answer_no_rows(state: AgentState, w, *, school, multi, year, yf, yt,
         # 答成「2030 年招生计划」属张冠李戴（R40 红队实测），仅 2027 直答。
         if plan_rows and str(_future).startswith("2027"):
             # 按专业/计划数/科目/学制/学习方式聚合去重（避免同一专业多研究方向重复刷屏）
+            _total_plan_rows = len(plan_rows)
             _groups: dict[tuple, list[dict]] = {}
             for r in plan_rows[:80]:
                 _dy = r.get("duration_years")
@@ -1516,10 +1517,9 @@ def _answer_no_rows(state: AgentState, w, *, school, multi, year, yf, yt,
                     int(r.get("plan_excludes_exempt") or 0),
                 )
                 _groups.setdefault(_gk, []).append(r)
-            _grp_items = list(_groups.items())[:40]
-            lines = []
-            plan_cits = []
-            _seen_urls: set[str] = set()
+            _total_groups, _grp_items = len(_groups), list(_groups.items())[:40]
+            _plan_trunc_note = (f"（注：共 {_total_plan_rows} 条记录、{_total_groups} 组，当前仅展示前 {len(_grp_items)} 组，请补充学院或专业码精查）" if (_total_plan_rows > 80 or _total_groups > 40) else "")
+            lines, plan_cits, _seen_urls = [], [], set()
             for _gk, _grows in _grp_items:
                 _col_p, _mc_p, _mn_p, _sm_p, _pc_p, _tpc_p, _sub_p, _dy_s, _ex_p = _gk
                 _rep = _grows[0]
@@ -1531,7 +1531,7 @@ def _answer_no_rows(state: AgentState, w, *, school, multi, year, yf, yt,
                     _ex_tag = "，不含推免" if _ex_p == 1 else "（含推免或未拆分推免，请以推免公示核减为准）"
                     seg += f"：拟招 {_pc_p} 人{_ex_tag}"
                 elif _tpc_p is not None:
-                    seg += f"：总计划 {_tpc_p} 人"
+                    seg += f"：总计划 {_tpc_p} 人（通常含推免，实际统考名额请以推免公示核减为准）"
                 if _sub_p:
                     seg += f"｜考试科目 {_sub_p}"
                 if _dy_s:
@@ -1543,8 +1543,8 @@ def _answer_no_rows(state: AgentState, w, *, school, multi, year, yf, yt,
                         if _dn and _dn not in _dir_names:
                             _dir_names.append(_dn)
                     _dir_hint = (
-                        f"（含 {len(_grows)} 个方向共享：" + "、".join(_dir_names[:3]) + (" 等" if len(_dir_names) > 3 else "") + "）"
-                        if _dir_names else f"（含 {len(_grows)} 个方向共享）"
+                        f"（同专业下 {len(_grows)} 个方向均标示相同计划，共享或分列请以官网目录为准：" + "、".join(_dir_names[:3]) + (" 等" if len(_dir_names) > 3 else "") + "）"
+                        if _dir_names else f"（同专业下 {len(_grows)} 个方向均标示相同计划，共享或分列请以官网目录为准）"
                     )
                     seg += _dir_hint
                 lines.append(seg)
@@ -1564,6 +1564,7 @@ def _answer_no_rows(state: AgentState, w, *, school, multi, year, yf, yt,
                     "answer": (f"{who} {_future} 年招生计划如下（人数/科目/学制，"
                                "来自院校官网，见引用）；院线/复试线尚未公布"
                                "（通常当年三四月发布）。"
+                               + (_plan_trunc_note if _plan_trunc_note else "")
                                + (_g().NL + _g().NL + _g().NL.join(lines))
                                + (_g().NL + _g().NL + _hist_section if _hist_section else "")
                                + (_g().NL + _g().NL + hint if hint else "")),

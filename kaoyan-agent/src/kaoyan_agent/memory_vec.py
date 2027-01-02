@@ -17,6 +17,7 @@ _log = logging.getLogger(__name__)
 _VEC_LOCK = threading.Lock()
 _VEC_CB_FAILS = 0
 _VEC_CB_OPEN_UNTIL = 0.0
+_VEC_CB_PROBE_INFLIGHT = False
 _VEC_HTTP_CLIENTS: dict[str, Any] = {}
 
 
@@ -108,21 +109,28 @@ def make_sidecar_embed_fn(
     if not base:
         return None
     try:
-        eff_timeout = float(timeout if timeout is not None else os.environ.get("KY_MEM_VEC_TIMEOUT", "0.5"))
+        eff_timeout = float(timeout if timeout is not None else os.environ.get("KY_MEM_VEC_TIMEOUT", "0.3"))
     except (TypeError, ValueError):
-        eff_timeout = 0.5
+        eff_timeout = 0.3
     eff_timeout = max(0.05, min(2.0, eff_timeout))
     post_url = "http://localhost/embed" if base.startswith("unix://") else f"{base}/embed"
 
     def _embed(text: str) -> list[float]:
-        global _VEC_CB_FAILS, _VEC_CB_OPEN_UNTIL
+        global _VEC_CB_FAILS, _VEC_CB_OPEN_UNTIL, _VEC_CB_PROBE_INFLIGHT
         q = str(text or "").strip()
         if not q:
             return []
         now = time.monotonic()
+        is_probe = False
         with _VEC_LOCK:
             if now < _VEC_CB_OPEN_UNTIL:
                 return []
+            if _VEC_CB_OPEN_UNTIL > 0.0:
+                # 半开单探针防惊群：仅放行首个探测请求，其余并发直接降级
+                if _VEC_CB_PROBE_INFLIGHT:
+                    return []
+                _VEC_CB_PROBE_INFLIGHT = True
+                is_probe = True
         try:
             cli = _get_vec_http_client(base)
             resp = cli.post(post_url, json={"text": q}, timeout=eff_timeout)
@@ -136,9 +144,14 @@ def make_sidecar_embed_fn(
             with _VEC_LOCK:
                 _VEC_CB_FAILS = 0
                 _VEC_CB_OPEN_UNTIL = 0.0
-            _embed.last_model = model  # type: ignore[attr-defined]
+                _VEC_CB_PROBE_INFLIGHT = False
+                _embed.last_model = model  # type: ignore[attr-defined]
             return [float(x) for x in vec]
         except Exception as e:
+            with _VEC_LOCK:
+                _embed.last_model = ""  # type: ignore[attr-defined]
+                if is_probe:
+                    _VEC_CB_PROBE_INFLIGHT = False
             _mark_vec_cb_fail(e)
             return []
 

@@ -477,19 +477,22 @@ def register_ask_continue_route(rt) -> None:
                          if str(owner_ or "").startswith("g:") else meta_obj)
             if mid_ is not None:
                 try:
+                    from datetime import datetime, timezone
+                    _upd_ts = datetime.now(timezone.utc).isoformat(timespec="microseconds")
                     with _api()._db() as con:
                         con.execute(
                             "UPDATE thread_messages SET content=?, meta_json=?"
                             " WHERE id=? AND thread_id=?",
                             (ans_, json.dumps(safe_meta, ensure_ascii=False), mid_, tid_),
                         )
+                        # Wave 6: 同步推进 threads.updated_at，避免另一 worker 热缓存停留在暂停半截消息
+                        con.execute(
+                            "UPDATE threads SET updated_at=? WHERE thread_id=?",
+                            (_upd_ts, tid_),
+                        )
                     with _api()._THREAD_LOCK:
-                        mem_t = _api()._THREADS.get(tid_)
-                        if mem_t and mem_t.get("history"):
-                            for m in reversed(mem_t["history"]):
-                                if m.get("role") == "assistant":
-                                    m["content"] = ans_
-                                    break
+                        # R6 fix: drop hot cache entry instead of mutating potentially stale history + bumping updated_at
+                        _api()._THREADS.pop(tid_, None)
                     return
                 except sqlite3.Error:
                     pass

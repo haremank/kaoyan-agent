@@ -70,14 +70,11 @@ _PLANNER_SCHOOL_JSON: tuple[str, str] | None = None
 _PLANNER_STAMP: float | None = None
 
 
-def _alias_stamp() -> tuple[str, float | None]:
-    # 底座身份 = (库路径, mtime)：路径或 mtime 任一变化即失效；stat 失败按
-    # None 处理（None≠任何 stamp → 缓存失效，不会固化脏数据）。
+def _alias_stamp() -> tuple:
+    # Wave 6: 复用 _file_and_wal_key 感知主库与 -wal 变更，防止 WAL 写入后命中旧校名缓存
     from . import _alias
-    try:
-        return (str(_alias._DB), _alias._DB.stat().st_mtime)
-    except OSError:
-        return (str(_alias._DB), None)
+    from .forecast.identity import _file_and_wal_key
+    return _file_and_wal_key(_alias._DB)
 
 
 def _known_set() -> set[str]:
@@ -738,16 +735,7 @@ def planner_node(state: AgentState) -> AgentState:
     # 仅注入从问题中预提取的候选校名与专业码（替代 1,108 校全量 JSON，缩减 95% prompt）
     cand_schools = extract_school_multi(q, cap=12) or []
     cand_codes = _g()._CODE_RE.findall(q) or [c for c in _g()._DISC_RE.findall(q) if _g().is_discipline_code(c)]
-    focus_info = {
-        "schools": focus,
-        "major_code": prev.get("major_code"),
-        "year": prev.get("year"),
-        "year_from": prev.get("year_from"),
-        "year_to": prev.get("year_to"),
-        "prev_faceted": prev.get("faceted_ctx"),
-        "candidate_schools": cand_schools[:12],
-        "candidate_codes": cand_codes[:8],
-    }
+    focus_info = {"schools": focus, "major_code": prev.get("major_code"), "year": prev.get("year"), "year_from": prev.get("year_from"), "year_to": prev.get("year_to"), "degree_type": prev.get("degree_type"), "study_mode": prev.get("study_mode"), "subject_term": prev.get("subject_term"), "subject_filter": prev.get("subject_filter"), "user_score": prev.get("score") or prev.get("estimate") or state.get("score"), "score_scale": prev.get("full_score_scale") or prev.get("score_scale"), "prev_faceted": prev.get("faceted_ctx"), "candidate_schools": cand_schools[:12], "candidate_codes": cand_codes[:8]}
     raw_hist = [m for m in (state.get("history") or [])
                 if m.get("role") in ("user", "assistant")]
     hist = _block_trim_history(raw_hist, trigger=16, keep=8,
