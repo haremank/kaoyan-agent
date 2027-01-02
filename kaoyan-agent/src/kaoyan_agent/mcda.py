@@ -158,14 +158,24 @@ def score(candidates: list[dict], *, estimate: int, user_scale: int | None = Non
         elif (
             b == "冲"
             and p_bust is not None
+            and not c.get("forecast_abstain_reason")
+            and (p_boom is None or not math.isfinite(float(p_boom)) or float(p_boom) < 0.22)
             and math.isfinite(float(p_bust))
             and float(p_bust) >= 0.20
             and not c.get("forecast_mcda_forbid_safe")
-            and c.get("forecast_abstain_reason") not in ("subject_change_huanke", "plan_next<=3")
         ):
             bust_bonus = min(4.0, (float(p_bust) - 0.18) * 15.0)
             if "潜在大小年爆冷" not in flags:
                 flags.append("潜在大小年爆冷")
+        if (
+            b == "冲"
+            and p_boom is not None
+            and not c.get("forecast_abstain_reason")
+            and math.isfinite(float(p_boom))
+            and float(p_boom) >= 0.22
+            and "高涨分冲高风险" not in flags
+        ):
+            flags.append("高涨分冲高风险")
         total = max(0.0, min(100.0, total - iqr_pen - tier_pen - boom_pen + bust_bonus))
         # 缺数据反红利护栏：核心覆盖<0.70 或缺中位数 → 禁自动进「保」
         if b == "保" and coverage < MIN_CORE_COVERAGE:
@@ -178,7 +188,7 @@ def score(candidates: list[dict], *, estimate: int, user_scale: int | None = Non
             uncertain.append({**c, "reason": "同口径历史不足3年或净名额/关键条件未确认",
                               "bucket_candidate": "保"})
             continue
-        # M5 / W2 + KY-SEP-P2：改考换课、极小池推免挤压或高涨分冲击 → 禁进「保」，「稳」降级至「冲」
+        # M5 / W2 + Wave 6: 恢复单调性——硬阻断入 uncertain，可降级软风险从「保」降档至「稳/冲」并附真实原因文案。
         _adm_avg = c.get("admitted_avg")
         _below_adm = (
             _adm_avg is not None and math.isfinite(float(_adm_avg)) and float(estimate) < float(_adm_avg)
@@ -190,31 +200,47 @@ def score(candidates: list[dict], *, estimate: int, user_scale: int | None = Non
             and math.isfinite(float(p_boom))
             and float(p_boom) >= 0.22
         )
-        _high_risk = bool(
-            c.get("forecast_mcda_forbid_safe")
-            or c.get("forecast_abstain_reason")
-            or _small_quota
-            or _boom_high
-            or _below_adm
-        )
-        if b == "保" and _high_risk:
-            uncertain.append({**c, "reason": "存在改考/剧烈波动/小名额池风险，暂禁自动进「保」",
+        _hard_risk_reasons: list[str] = []
+        if c.get("forecast_mcda_forbid_safe"):
+            _hard_risk_reasons.append("改考或模型标注禁保")
+        if c.get("forecast_abstain_reason"):
+            _hard_risk_reasons.append(f"预测弃权({c.get('forecast_abstain_reason')})")
+        if _small_quota:
+            _hard_risk_reasons.append("统考名额极小(≤3)")
+        _soft_risk_reasons: list[str] = []
+        if _below_adm:
+            _soft_risk_reasons.append("估分低于近一年录取均分")
+        if _boom_high:
+            _soft_risk_reasons.append("高涨分冲击风险")
+        _any_risk = bool(_hard_risk_reasons or _soft_risk_reasons)
+        if b == "保" and _hard_risk_reasons:
+            uncertain.append({**c, "reason": "存在" + "、".join(_hard_risk_reasons) + "，暂禁自动进「保」",
                               "bucket_candidate": "保"})
             continue
-        if b == "稳" and _high_risk:
+        if b == "保" and _soft_risk_reasons:
+            b = "稳"
+            if "软风险从保降稳" not in flags:
+                flags.append("软风险降档：" + "、".join(_soft_risk_reasons))
+        elif b == "稳" and (_hard_risk_reasons or _below_adm):
             b = "冲"
             if "高波动/风险降档" not in flags:
-                flags.append("高波动/风险降档")
+                flags.append("高波动/风险降档：" + "、".join(_hard_risk_reasons + _soft_risk_reasons))
         q_sig = str(c.get("forecast_qualitative_signal") or "").strip()
         if q_sig and q_sig != "历年走势平稳" and q_sig not in flags:
             flags.append(q_sig)
         item = {**c,
                 "bucket": b,
                 "delta": round(delta, 1),
+                "anchor_delta": round(anchor_delta, 1),
+                "anchor_line": round(max(float(median), float(fc_q50)) if has_valid_fc else float(median), 1),
+                "anchor_source": ("forecast" if (has_valid_fc and float(fc_q50) > float(median)) else "history_median"),
+                "raw_quota": q_raw,
                 "score": round(total, 1), "safety": round(s_safety, 1),
-                # 注意：quota/heat 是阶段2 归一化分；展示层用原始 cands 回查。
+                # 注意：quota/heat 为历史兼容保留的归一化分；新消费者请用 quota_score / heat_score 与 raw_quota。
                 "quota": round(s_quota or 0.0, 1),
                 "heat": round(s_heat or 0.0, 1),
+                "quota_score": round(s_quota or 0.0, 1),
+                "heat_score": round(s_heat or 0.0, 1),
                 "risk_flags": flags, "evidence": c.get("evidence") or [],
                 "coverage": round(coverage, 2)}
         out[b].append(item)

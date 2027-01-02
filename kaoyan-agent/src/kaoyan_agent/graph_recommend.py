@@ -20,6 +20,8 @@ def _g():
     return graph
 
 _SUBJ_CODE_NEG = r"(?!(?:199|201|204|301|302|303|306|307|311|312|313|314|315|396|397|398|408|431|432|434)(?!\d))"
+_TOTAL_ANCHOR_RE = re.compile(r"(?:总分|初试总分|估分|估了|预估|考到|考了)\s*(?:大概|大约|约)?\s*(1\d{2}|[2-4]\d{2}|500)(?!\d|院校|学校|高校|大学|人|名|个|所|年|专业|数学|英语|政治|联考|综合|统考)")
+_SINGLE_SUBJ_PREFIX_RE = re.compile(r"(?:政治|英语|英一|英二|数学|数一|数二|数三|专业课|管综|408|396|301|302)\s*$")
 _SCORE_GIVEN_RE = re.compile(r"(?<!\d)(1\d{2}|[2-4]\d{2}|500)\s*分(?!数线)|(?:考了|考到|估分|估了|预估|大概|大约|预计|约)\s*(?!211(?!\d)|985(?!\d))" + _SUBJ_CODE_NEG + r"(1\d{2}|[2-4]\d{2}|500)(?!\d|院校|学校|高校|大学|人|名|个|所|年|专业|数学|英语|联考|综合|统考)")
 
 
@@ -626,6 +628,8 @@ _ABSTAIN_LABEL = {
     "small_pool_k<=10": "小池名额少",
     "n_hist<2": "历史样本少",
     "ambiguous_or_no_visible_line": "口径待核",
+    "subject_change_huanke": "改考换课",
+    "plan_next<=3": "统考名额极少",
 }
 
 
@@ -656,59 +660,40 @@ def school_recommend_node(state: AgentState) -> AgentState:
     from . import mcda
     w = _g()._writer()
     q = state.get("question", "")
-    # 估分和科目约束共用分数语境，避免把「考408」同时当两种槽位。
+    # 估分提取优先级：显式总分/估分锚点（放行 301/302/312/408）> 排除单科前缀的裸「XXX分」。
     est = state.get("score") or state.get("estimate")
     if est is None:
-        m = _SCORE_GIVEN_RE.search(q)
-        if m:
-            est = int(m[1] or m[2])
+        m_hi = _TOTAL_ANCHOR_RE.search(q)
+        if m_hi: est = int(m_hi.group(1))
         else:
-            # 兼容旧问法「我考350」；严格限制 <=500 且排除常见统考科目码。
+            for m in _SCORE_GIVEN_RE.finditer(q):
+                if m.group(1) and _SINGLE_SUBJ_PREFIX_RE.search(q[max(0, m.start() - 6):m.start()]): continue
+                est = int(m.group(1) or m.group(2)); break
+        if est is None:
             m = re.search(r"我考\s*" + _SUBJ_CODE_NEG + r"(1\d{2}|[2-4]\d{2}|500)(?!\d|数学|英语|联考|综合|统考)", q)
-            est = int(m[1]) if m else None
-    cands, stats = _recommend_candidates(q, est)
+            est = int(m.group(1)) if m else None
     if est is None and _is_boom_bust_ranking_intent(q):
         from .forecast.query import query_boom_bust_rankings
-        cons = dict(stats.get("constraints") or _parse_recommend_constraints(q))
-        if cons.get("exam_408") is None and re.search(r"(?<!\d)408(?!\d)", _SCORE_GIVEN_RE.sub(" ", q or "")):
-            cons["exam_408"] = True
-        tier_req = "985" if "985" in q else ("211" if "211" in q else ("self_line" if "自划线" in q else ("dycl" if "双一流" in q else "")))
-        has_boom = any(k in q for k in ("暴热", "爆热", "涨分", "冲高"))
-        has_bust = any(k in q for k in ("爆冷", "捡漏", "回调"))
+        cons = dict(_parse_recommend_constraints(q))
+        if cons.get("exam_408") is None and re.search(r"(?<!\d)408(?!\d)", _SCORE_GIVEN_RE.sub(" ", q or "")): cons["exam_408"] = True
+        tier_req = next((_tv for _tk, _tv in (("985", "985"), ("211", "211"), ("自划线", "self_line"), ("双一流", "dycl")) if _tk in q and not re.search(r"(?:非|不[是要含看考虑])\s*" + _tk, q)), "")
+        has_boom, has_bust = any(k in q for k in ("暴热", "爆热", "涨分", "冲高")), any(k in q for k in ("爆冷", "捡漏", "回调"))
         rank_mode = "boom" if (has_boom and not has_bust) else ("volatile" if "波动" in q and not has_bust and not has_boom else "bust")
         k_m = re.search(r"(?:前|选|推荐|列出)\s*(\d{1,2})\s*(?:个|所|家|名)?|(\d{1,2})\s*(?:个|所)", q)
         top_k = max(3, min(20, int(k_m.group(1) or k_m.group(2)))) if k_m else 10
-        res_rk = query_boom_bust_rankings(
-            mode=rank_mode,
-            exam_408=cons.get("exam_408"),
-            major_prefix=str(cons.get("major_code") or ""),
-            tier=tier_req,
-            province_area=str(cons.get("area") or ""),
-            limit=top_k,
-        )
+        res_rk = query_boom_bust_rankings(mode=rank_mode, exam_408=cons.get("exam_408"), major_prefix=str(cons.get("major_code") or ""), tier=tier_req, province_area=str(cons.get("area") or ""), limit=top_k)
         items_rk = res_rk.get("items") or []
-        if not items_rk:
-            return {
-                "rows": [], "citations": [], "charts": [],
-                "answer": "暂未检索到满足该条件的 2027 爆冷/暴热有效预测候选（可尝试放宽学科或层次限制，或在「数据直查 → 爆冷/爆热榜」查看全量榜单）。",
-                "checks": {"school_recommend": "boom_bust_empty", "constraints": cons},
-            }
+        if not items_rk: return {"rows": [], "citations": [], "charts": [], "answer": "暂未检索到满足该条件的 2027 爆冷/暴热有效预测候选（可尝试放宽学科或层次限制，或在「数据直查 → 爆冷/爆热榜」查看全量榜单）。", "checks": {"school_recommend": "boom_bust_empty", "constraints": cons}}
         mode_lbl = {"bust": "爆冷（高位回调/降分空间）", "boom": "暴热（涨分/冲高风险）", "volatile": "双尾剧烈波动"}[rank_mode]
         cond_parts = [f"排序维度={mode_lbl}"]
-        if cons.get("exam_408") is True:
-            cond_parts.append("初试科目=含408统考")
-        elif cons.get("exam_408") is False:
-            cond_parts.append("初试科目=不含408")
-        if cons.get("major_code"):
-            cond_parts.append(f"专业前缀={cons['major_code']}")
-        if tier_req:
-            cond_parts.append(f"院校层次={tier_req}")
-        if cons.get("area"):
-            cond_parts.append(f"分区={cons['area']}区")
-        lines_rk = [
-            f"**筛选口径**：{'；'.join(cond_parts)}（共命中 **{res_rk.get('total_matched', len(items_rk))}** 个有效预测单元，按 2027 M5 Platt 校准概率排序列前 {len(items_rk)} 项）：",
-            "",
-        ]
+        if cons.get("exam_408") is True: cond_parts.append("初试科目=含408统考")
+        elif cons.get("exam_408") is False: cond_parts.append("初试科目=不含408")
+        if cons.get("major_code"): cond_parts.append(f"专业前缀={cons['major_code']}")
+        if tier_req: cond_parts.append(f"院校层次={tier_req}")
+        if cons.get("area"): cond_parts.append(f"分区={cons['area']}区")
+        unapplied = [lbl for cond, lbl in ((cons.get("provinces") or cons.get("city"), "省市"), (cons.get("degree_type"), "学位类型"), (cons.get("study_modes"), "学习方式")) if cond]
+        unapplied_note = (f"\n> 注：当前榜单暂未按 **{'/'.join(unapplied)}** 过滤，如需精确筛选请前往「数据直查」页。" if unapplied else "")
+        lines_rk = [f"**筛选口径**：{'；'.join(cond_parts)}（共命中 **{res_rk.get('total_matched', len(items_rk))}** 个有效预测单元，按 2027 历史规律与招简变动综合测算的涨/降分倾向排序列前 {len(items_rk)} 项）：{unapplied_note}", ""]
         cits_rk: list[dict] = []
         for idx_rk, it in enumerate(items_rk, 1):
             sch_i = str(it.get("school_name") or "")
@@ -750,6 +735,7 @@ def school_recommend_node(state: AgentState) -> AgentState:
                 "可一并补充① 目标地区/院校层次；② 考统考专业课或学硕/专硕/全日制（跳过默认不限）。",
                 "citations": [],
                 "charts": [], "checks": {"school_recommend": "need_estimate"}}
+    cands, stats = _recommend_candidates(q, est)
     if not cands:
         cons = dict(stats.get("constraints") or {})
         if stats.get("db_error"):

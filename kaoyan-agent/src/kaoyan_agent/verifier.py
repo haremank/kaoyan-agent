@@ -412,6 +412,7 @@ def evidence_check(citations: list[dict], answer: str,
                 strip_answer_urls(answer)))
         return out
     cited: set[str] = set()
+    _iso_dates: set[str] = set()
     approved_urls = {str(c.get("url") or "").strip() for c in citations if c.get("url")}
     for i, c in enumerate(citations):
         ref = c.get("evidence_ref")
@@ -427,10 +428,13 @@ def evidence_check(citations: list[dict], answer: str,
             if c.get(key):
                 cited.add(str(c[key])[:10].rstrip(".0") if key == "checked_at"
                           else str(c[key]))
-        # 日期/口径代码按数字段入集：答案复述「2026-03-10」「11408」属合法回显
-        for key in ("checked_at", "subject_combo"):
-            if c.get(key):
-                cited.update(re.findall(r"\d+", str(c[key])))
+        # 仅记录完整 ISO 日期 YYYY-MM-DD（在 answer_scan 中按完整日期剥离，不拆散注入全局 cited）；
+        # 不再拆散 subject_combo 数字段，避免 `11408` 把 `408 分` 洗白。
+        if c.get("checked_at"):
+            _iso_date = re.search(r"\b(20\d{2}-\d{2}-\d{2})\b", str(c["checked_at"]))
+            if _iso_date:
+                _iso_dates.add(_iso_date.group(1))
+                cited.add(_iso_date.group(1))
         # 专业码自设码（0811J1 等）被 NUM_RE 拆成数字段——把码内数字段一并入允许集
         if c.get("major_code"):
             cited.update(re.findall(r"\d+", str(c["major_code"])))
@@ -442,17 +446,9 @@ def evidence_check(citations: list[dict], answer: str,
         cited.add(str(len(citations)))
     if out["bad_citations"]:
         out["ok"] = False
-        if _has_pii(answer, approved_urls):
-            out["bad_citations"].append("answer 疑似 PII")
-        _pw = check_policy_claims(answer, citations, (walk_payload or {}).get("rows") or [])
-        if _pw:
-            out["policy_warnings"] = _pw
-        return out
-    # Only strip approved citation URLs before PII scan so malicious external URLs cannot smuggle PII.
-    if _has_pii(answer, approved_urls):
-        out.update(ok=False, bad_citations=["answer 疑似 PII"])
-        if (_pw := check_policy_claims(answer, citations, (walk_payload or {}).get("rows") or [])): out["policy_warnings"] = _pw
-        return out
+    # 不早退：记录 bad_citations / ok=False 后继续对账与采集 policy_warnings。
+    if _has_pii(answer, approved_urls) and "answer 疑似 PII" not in out["bad_citations"]:
+        out["ok"] = False; out["bad_citations"].append("answer 疑似 PII")
     if walk_payload:
         cited |= _walk_numbers(walk_payload)
         # 判例编号只认引擎显式 disclosures，不认答案或任意字符串自述。
@@ -480,6 +476,8 @@ def evidence_check(citations: list[dict], answer: str,
         if _u:
             answer_scan = answer_scan.replace(_u, "")
     answer_scan = strip_answer_urls(answer_scan)
+    for _d in sorted(_iso_dates, key=len, reverse=True):
+        answer_scan = answer_scan.replace(_d, " ")
     # O1-B：专业码拆位单字符集（085404→{0,8,5,4}；逐字符口径对齐 golden
     # 断言 B ④ 扩展 run_golden_set.py:147）——只作「第 N 位为 D」锚点下的
     # 豁免来源，裸「超国家线 5 分」不得被拆位洗白。

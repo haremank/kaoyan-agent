@@ -75,9 +75,12 @@ public class TicketService {
                                                   String title, String summary) {
         String day = LocalDate.now(TZ_CN).toString();
         String normTitle = title == null ? "" : title.trim();
-        String fp = sha256Hex(owner + "|" + fbType + "|" + safe(school) + "|" + safe(majorCode) + "|" +
-                normTitle.toLowerCase() + "|" + day).substring(0, 24);
         String lane = "data_error".equals(fbType) ? "data_error" : "user_feedback";
+        // Wave 6: data_error 车道按 (school, major_code, exam_year, fb_type) 聚合去重，避免高峰期同错误风暴
+        String fp = "data_error".equals(lane)
+                ? sha256Hex("data_error|" + safe(school) + "|" + safe(majorCode) + "|" + (examYear == null ? "" : String.valueOf(examYear))).substring(0, 24)
+                : sha256Hex(owner + "|" + fbType + "|" + safe(school) + "|" + safe(majorCode) + "|" +
+                        normTitle.toLowerCase() + "|" + day).substring(0, 24);
         String id = "tk:" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
 
         int slaHours = "data_error".equals(lane) ? 4 : 24;
@@ -92,8 +95,14 @@ public class TicketService {
         } catch (DuplicateKeyException dup) {
             Map<String, Object> existing = jdbc.queryForMap(
                     "SELECT id, status FROM tickets WHERE fingerprint = ?", fp);
+            String exId = String.valueOf(existing.get("id"));
+            if ("data_error".equals(lane) && summary != null && !summary.isBlank()) {
+                jdbc.update(
+                        "INSERT INTO ticket_audit(ticket_id, actor, action, from_status, to_status, detail) VALUES(?,?,?,?,?,?)",
+                        exId, owner, "ticket.supplement", existing.get("status"), existing.get("status"), clip(summary, 500));
+            }
             return Map.of("ok", true, "duplicate", true,
-                    "ticket_id", existing.get("id"), "status", existing.get("status"));
+                    "ticket_id", exId, "status", existing.get("status"));
         }
 
         jdbc.update(

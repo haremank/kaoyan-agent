@@ -58,7 +58,15 @@ function _handle401Reload() {
   _safeLsDel('ky_name')
   _safeLsDel('ky_tier')
   _safeLsDel('ky_platform_jwt')
-  try { sessionStorage.removeItem('ky_gate') } catch { /* ignore */ }
+  try {
+    // Wave 6: 401 失效前尽量保留输入框草稿并标记提示，防止用户长问题无提示丢失
+    const activeInput = document.querySelector('textarea[placeholder*="问"], textarea.ky-input, .ky-composer textarea')
+    if (activeInput && activeInput.value && activeInput.value.trim()) {
+      sessionStorage.setItem('ky_saved_draft', activeInput.value)
+    }
+    sessionStorage.setItem('ky_auth_expired_notice', '1')
+    sessionStorage.removeItem('ky_gate')
+  } catch { /* ignore */ }
   try { fetch('/api/v2/auth/logout', { method: 'POST', credentials: 'include', keepalive: true }).catch(() => {}) } catch { /* ignore */ }
   location.reload()
 }

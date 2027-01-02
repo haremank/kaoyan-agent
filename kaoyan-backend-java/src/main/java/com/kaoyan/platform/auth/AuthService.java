@@ -168,10 +168,18 @@ public class AuthService {
         String cleanUser = username.trim();
         String key = cleanUser.toLowerCase();
         String cleanEmail = (email == null || email.isBlank()) ? null : email.trim().toLowerCase();
-        // KY-SEP-P0: Reject missing invite BEFORE burning an Argon2id permit (~19MB heap + CPU).
+        // KY-SEP-P0 + Wave 6: Reject missing/invalid invite AND duplicate username BEFORE burning an Argon2id permit (~19MB heap + CPU).
         boolean hasInvite = inviteCode != null && !inviteCode.isBlank();
         if (!hasInvite && inviteService.isInviteRequired()) {
             throw new BizException(HttpStatus.BAD_REQUEST, "INVITE_REQUIRED", "当前注册需要有效邀请码");
+        }
+        if (hasInvite) {
+            inviteService.validateInviteUsable(inviteCode);
+        }
+        Integer dupCount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM users WHERE username_key = ?", Integer.class, key);
+        if (dupCount != null && dupCount > 0) {
+            throw new BizException(HttpStatus.CONFLICT, "DUPLICATE_USER", "用户名已被占用");
         }
         String hash = encodePasswordBounded(password);
 

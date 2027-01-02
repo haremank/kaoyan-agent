@@ -112,31 +112,21 @@ def _load_ranking_catalog_meta(catalog_target: Path, target_year: int):
                 "is_self_line": int(is_self or 0) == 1,
                 "is_dycl": int(is_dycl or 0) == 1,
             }
+        meta_ok, plan_tbl = True, f"fact_plan_{int(target_year)}"
+        if not cat_con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (plan_tbl,)).fetchone(): plan_tbl = "fact_plan_2027"
         try:
-            for uid, mc, codes, has_408 in cat_con.execute(
-                "SELECT university_id, major_code, MAX(exam_subject_codes), MAX(CASE WHEN exam_subject_codes LIKE '%408%' THEN 1 ELSE 0 END)"
-                " FROM fact_plan_2027 WHERE exam_subject_codes IS NOT NULL AND length(exam_subject_codes) > 0 GROUP BY university_id, major_code"
-            ).fetchall():
+            for uid, mc, codes, codes_408, has_408 in cat_con.execute(f"SELECT university_id, major_code, MAX(exam_subject_codes), MAX(CASE WHEN exam_subject_codes LIKE '%408%' THEN exam_subject_codes ELSE '' END), MAX(CASE WHEN exam_subject_codes LIKE '%408%' THEN 1 ELSE 0 END) FROM {plan_tbl} WHERE exam_subject_codes IS NOT NULL AND length(exam_subject_codes) > 0 GROUP BY university_id, major_code").fetchall():
                 k2 = (int(uid), str(mc or ""))
-                cs = str(codes or "")
-                subj_by_pair[k2] = cs
-                if int(has_408 or 0) == 1:
-                    pairs_408.add(k2)
-        except sqlite3.Error:
-            pass
+                subj_by_pair[k2] = str(codes_408 or codes or "") if int(has_408 or 0) == 1 else str(codes or "")
+                if int(has_408 or 0) == 1: pairs_408.add(k2)
+        except sqlite3.Error: meta_ok = False
         try:
-            for uid, mc, to_s in cat_con.execute(
-                "SELECT university_id, major_code, COALESCE(to_subject, '')"
-                " FROM fact_subject_change WHERE to_year = ? AND to_subject LIKE '%408%'",
-                (int(target_year),),
-            ).fetchall():
-                pairs_408.add((int(uid), str(mc or "")))
-        except sqlite3.Error:
-            pass
+            for uid, mc, to_s in cat_con.execute("SELECT university_id, major_code, COALESCE(to_subject, '') FROM fact_subject_change WHERE to_year = ? AND to_subject LIKE '%408%'", (int(target_year),)).fetchall(): pairs_408.add((int(uid), str(mc or "")))
+        except sqlite3.Error: meta_ok = False
     finally:
         cat_con.close()
     val = (school_meta, subj_by_pair, pairs_408)
-    if school_meta:  # Never permanently cache empty results after transient SQLite errors.
+    if school_meta and meta_ok:  # Never permanently cache partial results after transient SQLite errors.
         with _RANKING_LOCK:
             if len(_RANKING_META_CACHE) > 8:
                 _RANKING_META_CACHE.clear()

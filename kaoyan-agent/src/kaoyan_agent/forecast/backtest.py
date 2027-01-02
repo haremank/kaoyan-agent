@@ -130,8 +130,9 @@ def _conformal_margin(scores: np.ndarray, alpha: float = 0.20) -> float:
 def _bucket_key(feat: dict[str, Any]) -> tuple[str, str]:
     n = int(feat["n_hist"])
     nb = "1" if n <= 1 else ("2" if n == 2 else "3+")
+    sc_f = 0.6 if int(feat.get("full_score_scale") or 500) == 300 else 1.0
     w = float(feat["w_med3"])
-    wb = "high" if w >= 90 else ("mid" if w >= 40 else "low")
+    wb = "high" if w >= 90 * sc_f else ("mid" if w >= 40 * sc_f else "low")
     return nb, wb
 
 
@@ -1790,11 +1791,8 @@ class M7CompactSplitCQRTail:
             q75[i] = (q50n[i] + h50 * s) * scales[i]
         q50 = q50n * scales
 
-        # 物理域硬截断投影（保持覆盖率不降的同时彻底消除超满分与负分）
-        hi_cap = np.array([
-            max(10.0, float(f.get("full_score_scale") or 500) - float(f.get("nat_line_ref_latest") or 260) - 20.0)
-            for f in feats
-        ], dtype=np.float64)
+        # 物理域硬截断投影（按分制动态兜底国家线，防 300 分制被 260 误压至 20.0）
+        hi_cap = np.array([max(10.0, float(f.get("full_score_scale") or 500) - float(f.get("nat_line_ref_latest") or (165.0 if int(f.get("full_score_scale") or 500) == 300 else 260.0)) - 20.0 * (0.6 if int(f.get("full_score_scale") or 500) == 300 else 1.0)) for f in feats], dtype=np.float64)
         q10 = np.clip(q10, 0.0, hi_cap)
         q25 = np.clip(q25, 0.0, hi_cap)
         q50 = np.clip(q50, 0.0, hi_cap)
@@ -1837,12 +1835,12 @@ class M7CompactSplitCQRTail:
             ybu = float(np.clip(0.92 * p_yoy_bu_raw[i] + 0.08 * c_bu, 0.01, 0.95))
             p_yoy_boom_out[i] = round(ybo, 4)
             p_yoy_bust_out[i] = round(ybu, 4)
-            if int(f.get("national_line_pegged") or 0) == 1:
-                pb1 = min(0.05, float(np.clip(0.5 * pt_bo_raw[i], 0.01, 0.05)))
-                pb2 = 0.01
+            # Wave 6: 仅连续>=3年贴线且无负面冲击且原始 p_boom<0.25 时收缩
+            has_neg_shock = bool(float(f.get("plan_delta") or 0.0) < 0 or int(f.get("subj_change_2027") or 0) == 1 or (f.get("plan_next") is not None and float(f.get("plan_next") or 0) <= 5))
+            if int(f.get("national_line_pegged") or 0) == 1 and int(f.get("n_hist") or 0) >= 3 and not has_neg_shock and float(pt_bo_raw[i]) < 0.25:
+                pb1, pb2 = min(0.08, float(np.clip(0.5 * pt_bo_raw[i], 0.01, 0.08))), 0.01
             else:
-                pb1 = float(np.clip(0.94 * pt_bo_raw[i] + 0.06 * tp_bo, 0.01, 0.85))
-                pb2 = float(np.clip(0.94 * pt_bu_raw[i] + 0.06 * tp_bu, 0.01, 0.85))
+                pb1, pb2 = float(np.clip(0.94 * pt_bo_raw[i] + 0.06 * tp_bo, 0.01, 0.85)), float(np.clip(0.94 * pt_bu_raw[i] + 0.06 * tp_bu, 0.01, 0.85))
             p_boom_out[i] = round(pb1, 4)
             p_bust_out[i] = round(pb2, 4)
             rtag = _classify_regime_tag(f, float(q50[i]))

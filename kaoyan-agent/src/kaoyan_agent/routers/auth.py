@@ -179,6 +179,12 @@ def register_auth_routes(app, limiter) -> None:
                       email_code: str = Form(...),
                       device_id: str = Form(default=""),
                       captcha_payload: str = Form(default="")):
+        # Wave 6: 启用 Java MySQL 单一账号源后停用旧 Python SQLite 注册写入口，防止双库裂脑
+        if os.environ.get("KAUYAN_AUTH_VERIFY_JAVA_JWT", "0").strip().lower() in ("1", "true", "yes", "on"):
+            raise HTTPException(
+                status_code=410,
+                detail="注册入口已迁移至统一账号服务（/api/v2/auth/register），请刷新页面后重试",
+            )
         # CEP-20261122-03 + FEAT-20261125-01/02：注册强制邮箱绑定 + Turnstile/ALTCHA + 邀请码开关
         a = _api()
         con = a._db()

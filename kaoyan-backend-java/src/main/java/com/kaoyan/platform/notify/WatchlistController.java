@@ -12,19 +12,32 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
 /**
  * P0 SaaS Feature: Target School Watchlist (冲/稳/保个人志愿夹) + Feed SSE stream.
- * F-18 fix: DTO length/range validation, 50-item cap per user, rate limiting.
+ * Wave 6: dynamic exam year default (Dec 26+ -> year+2, otherwise year+1), @Transactional,
+ * strict bucket validation, and tier-stratified cap (VIP/Admin=50, free USER=10).
  */
 @RestController
 public class WatchlistController {
-    private static final int MAX_WATCHLIST_PER_USER = 50;
+    private static final int MAX_WATCHLIST_VIP = 50;
+    private static final int MAX_WATCHLIST_FREE = 10;
+    private static final ZoneId TZ_CN = ZoneId.of("Asia/Shanghai");
+
+    private static int defaultExamYear() {
+        LocalDate today = LocalDate.now(TZ_CN);
+        return (today.getMonthValue() == 12 && today.getDayOfMonth() >= 26)
+                ? today.getYear() + 2
+                : today.getYear() + 1;
+    }
 
     private final JdbcTemplate jdbc;
     private final FeedSseHub sseHub;
@@ -59,6 +72,7 @@ public class WatchlistController {
     }
 
     @PostMapping("/api/watchlist")
+    @Transactional
     public Map<String, Object> upsert(
             @AuthenticationPrincipal JwtService.VerifiedClaims claims,
             @Valid @RequestBody WatchlistUpsertRequest body) {
@@ -66,10 +80,16 @@ public class WatchlistController {
         if (!dec.allowed()) {
             throw new BizException(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED", "操作过于频繁，请稍后再试");
         }
+        String bucket = body.bucket().trim().toUpperCase();
+        if (!"REACH".equals(bucket) && !"MATCH".equals(bucket) && !"SAFE".equals(bucket)) {
+            throw new BizException(HttpStatus.BAD_REQUEST, "INVALID_BUCKET", "志愿分档仅支持 REACH/MATCH/SAFE");
+        }
         String majorCode = body.majorCode() == null ? "" : body.majorCode().trim();
-        int year = body.examYear() == null ? 2027 : body.examYear();
+        int year = body.examYear() == null ? defaultExamYear() : body.examYear();
         String school = body.school().trim();
 
+        int maxItems = ("vip".equalsIgnoreCase(claims.tier()) || "admin".equalsIgnoreCase(claims.tier()))
+                ? MAX_WATCHLIST_VIP : MAX_WATCHLIST_FREE;
         Long existingId = jdbc.query(
                 "SELECT id FROM user_watchlist WHERE user_id = ? AND school = ? AND major_code = ? AND exam_year = ?",
                 rs -> rs.next() ? rs.getLong(1) : null,
@@ -77,15 +97,11 @@ public class WatchlistController {
         if (existingId == null) {
             Long total = jdbc.queryForObject("SELECT COUNT(*) FROM user_watchlist WHERE user_id = ?",
                     Long.class, claims.userId());
-            if (total != null && total >= MAX_WATCHLIST_PER_USER) {
-                throw new BizException(HttpStatus.BAD_REQUEST, "WATCHLIST_FULL", "志愿清单最多保留 50 条");
+            if (total != null && total >= maxItems) {
+                throw new BizException(HttpStatus.BAD_REQUEST, "WATCHLIST_FULL",
+                        "当前账号志愿清单最多保留 " + maxItems + " 条（VIP 可享 " + MAX_WATCHLIST_VIP + " 条）");
             }
         }
-
-        String bucket = switch (body.bucket().toUpperCase()) {
-            case "REACH", "SAFE" -> body.bucket().toUpperCase();
-            default -> "MATCH";
-        };
         String note = body.note() == null ? "" : body.note().trim();
 
         jdbc.update(
@@ -111,6 +127,7 @@ public class WatchlistController {
     }
 
     @DeleteMapping("/api/watchlist/{id}")
+    @Transactional
     public Map<String, Object> delete(
             @AuthenticationPrincipal JwtService.VerifiedClaims claims,
             @PathVariable long id) {

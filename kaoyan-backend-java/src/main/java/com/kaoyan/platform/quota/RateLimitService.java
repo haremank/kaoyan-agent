@@ -37,7 +37,7 @@ public class RateLimitService {
     ) {}
 
     public RateLimitService(
-            StringRedisTemplate redis,
+            @Qualifier("rateLimitRedisTemplate") StringRedisTemplate redis,
             @Qualifier("slidingWindowScript") @SuppressWarnings("rawtypes") DefaultRedisScript<List> slidingWindowScript,
             @Value("${kaoyan.rate-limit.fail-open:true}") boolean defaultFailOpen) {
         this.redis = redis;
@@ -52,7 +52,9 @@ public class RateLimitService {
     public RateDecision checkAndConsume(String scope, String id, int minLimit, int dayLimit, boolean failOpen) {
         ZonedDateTime nowCn = ZonedDateTime.now(TZ_CN);
         String ymd = nowCn.toLocalDate().toString();
-        long dayTtlS = secondsUntilNextMidnight(nowCn) + 60;
+        long dayTtlS = "auth_login_user".equals(scope)
+                ? 3600L
+                : secondsUntilNextMidnight(nowCn) + 60;
         String winKey = "rl:win:" + scope + ":" + id;
         String dayKey = "rl:day:" + scope + ":" + id + ":" + ymd;
         String member = nowCn.toInstant().toEpochMilli() + ":" + UUID.randomUUID().toString().substring(0, 8);

@@ -23,6 +23,45 @@ def crag_score_min() -> float:
         return 0.35
 
 
+# High-risk policy concept groups (SSOT shared by CRAG gate and Rerank skip-guard).
+# Ordered specific-before-generic so "不接收调剂" is NEVER satisfied by generic "调剂".
+_HIGH_RISK_CONCEPTS: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
+    ("stop_enroll", ("停招", "取消招生", "暂停招生", "停考", "停止招生"), ("停招", "取消招生", "暂停招生", "停考", "停止招生", "不再招生")),
+    ("no_adjust", ("不接收调剂", "不接受调剂", "无调剂", "不调剂"), ("不接收调剂", "不接受调剂", "无调剂", "不调剂", "不开展调剂")),
+    ("part_time_only", ("仅招非全", "只招非全", "只招收非全"), ("仅招非全", "只招非全", "仅招收非全", "只招收非全")),
+    ("subject_change", ("改考", "变更科目", "科目调整", "换考", "取消自命题"), ("改考", "变更科目", "科目调整", "换考", "调整为", "统一命题")),
+    ("cs_408", ("408",), ("408", "计算机学科专业基础")),
+    ("adjust", ("调剂",), ("调剂",)),
+    ("exempt", ("推免", "保研"), ("推免", "推荐免试", "保研")),
+    ("cross_major", ("跨考", "跨专业"), ("跨考", "跨专业", "本专业")),
+    ("equiv_edu", ("同等学力",), ("同等学力",)),
+    ("part_time", ("非全", "非全日制"), ("非全", "非全日制")),
+)
+
+
+def query_high_risk_concepts(query: str) -> list[tuple[str, tuple[str, ...]]]:
+    """Return all distinct high-risk policy concepts matched in `query`."""
+    q = str(query or "")
+    if not q:
+        return []
+    matched: list[tuple[str, tuple[str, ...]]] = []
+    # Strip specific phrases when checking their generic parent so "不接收调剂" doesn't also require bare "调剂".
+    residual = q
+    for cid, triggers, evidence_terms in _HIGH_RISK_CONCEPTS:
+        hit = next((t for t in triggers if t in residual), None)
+        if hit:
+            matched.append((cid, evidence_terms))
+            if cid in ("no_adjust", "part_time_only"):
+                for t in triggers:
+                    residual = residual.replace(t, " ")
+    return matched
+
+
+def has_high_risk_policy_intent(query: str) -> bool:
+    """True when the question involves high-risk enrollment/policy terms."""
+    return bool(query_high_risk_concepts(query))
+
+
 def crag_grade_rows(
     rows: list[dict],
     *,
@@ -30,16 +69,19 @@ def crag_grade_rows(
     major_code: str | None = None,
     query: str = "",
 ) -> str:
-    """R2-B.1 真 CRAG 置信分级（CORRECT / AMBIGUOUS / INCORRECT），禁用 HyDE。"""
+    """R2-B.1 / Wave 6 统一概念门禁 CRAG 置信分级（CORRECT / AMBIGUOUS / INCORRECT）。"""
     if not rows:
         return "INCORRECT"
-    top = rows[0]
     from ..tools.official_index import source_major_code
 
-    year_ok = year is None or str(top.get("year")) == str(year)
-    mc_ok = not major_code or source_major_code(top) == str(major_code)
-    blob = f"{top.get('title') or ''} {top.get('text') or ''}"
-    high_risk_kws = [w for w in ("停招", "改考", "408", "调剂", "不接收调剂", "仅招非全", "推免") if w in (query or "")]
+    top3 = rows[:3]
+    top = top3[0]
+    year_ok = year is None or any(str(r.get("year")) == str(year) for r in top3)
+    mc_ok = not major_code or any(source_major_code(r) == str(major_code) for r in top3)
+    blob = " ".join(f"{r.get('title') or ''} {r.get('text') or ''}" for r in top3)
+    # 公共高危概念门禁：问句命中的**全部**高危概念都必须在 Top-3 证据中出现，否则强制降级 AMBIGUOUS。
+    hr_concepts = query_high_risk_concepts(query)
+    all_hr_hit = all(any(ev in blob for ev in ev_terms) for _, ev_terms in hr_concepts)
     thr = crag_score_min()
     rr = top.get("rerank_score")
     if rr is not None:
@@ -47,9 +89,7 @@ def crag_grade_rows(
         if sc < thr * 0.55:
             return "INCORRECT"
         if sc >= thr and year_ok and mc_ok:
-            if high_risk_kws and not any(w in blob for w in high_risk_kws):
-                return "AMBIGUOUS"
-            return "CORRECT"
+            return "CORRECT" if all_hr_hit else "AMBIGUOUS"
         return "AMBIGUOUS"
     kws = [
         w
@@ -64,6 +104,8 @@ def crag_grade_rows(
     kw_hit = any(w in blob for w in kws)
     if not kw_hit:
         return "INCORRECT"
+    if hr_concepts and not all_hr_hit:
+        return "AMBIGUOUS"
     if year_ok and mc_ok:
         return "CORRECT"
     return "AMBIGUOUS"
@@ -80,7 +122,7 @@ def extract_subquery_slots(
         return []
     tasks: list[tuple[str, str]] = []
     if len(schools) > 1:
-        for s in schools[:3]:
+        for s in schools[:4]:
             tasks.append((s, q_str))
         return tasks[:4]
     sch = schools[0]

@@ -60,14 +60,28 @@ def register_threads_routes(app, limiter) -> None:
                 "SELECT count(*) FROM thread_messages WHERE thread_id=?", (thread_id,)).fetchone()[0]
             if not left_after:
                 con.execute(
-                    "DELETE FROM user_memory WHERE owner=? AND kind='fact' AND src_thread=?",
+                    "DELETE FROM user_memory WHERE owner=? AND kind IN ('fact','summary') AND src_thread=?",
                     (a._owner(request), thread_id))
-            elif rew_ids:
-                for mid in rew_ids:
-                    con.execute(
-                        "DELETE FROM user_memory WHERE owner=? AND kind='fact' AND src_thread=?"
-                        " AND (meta_json LIKE ? OR meta_json LIKE ?)",
-                        (a._owner(request), thread_id, f'%"msg_id": {mid}%', f'%"msg_id":{mid}%'))
+            else:
+                # 回退后历史窗口已截断，旧会话摘要失效，必须一并清理防止幽灵上下文
+                con.execute(
+                    "DELETE FROM user_memory WHERE owner=? AND kind='summary' AND src_thread=?",
+                    (a._owner(request), thread_id))
+                if rew_ids:
+                    rew_set = {int(x) for x in rew_ids}
+                    mrows = con.execute(
+                        "SELECT id, meta_json FROM user_memory WHERE owner=? AND kind='fact' AND src_thread=?",
+                        (a._owner(request), thread_id)).fetchall()
+                    del_ids = []
+                    for mem_id, meta_raw in mrows:
+                        try:
+                            mid_val = (json.loads(meta_raw or "{}") or {}).get("msg_id")
+                            if mid_val is not None and int(mid_val) in rew_set:
+                                del_ids.append(mem_id)
+                        except (TypeError, ValueError):
+                            continue
+                    for mem_id in del_ids:
+                        con.execute("DELETE FROM user_memory WHERE id=?", (mem_id,))
         with a._THREAD_LOCK:
             mem = a._THREADS.get(thread_id)
             if mem and mem.get("history"):
@@ -96,12 +110,13 @@ def register_threads_routes(app, limiter) -> None:
                 except Exception:
                     continue
         from datetime import datetime, timezone
-        now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        # Wave 6: 微秒级 updated_at 消除双 worker 同秒并发回退/写入时的时间戳碰撞窗口
+        now_iso = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         with a._db() as con:
             con.execute("UPDATE threads SET slots_json=?, updated_at=? WHERE thread_id=?",
                         (json.dumps(slots, ensure_ascii=False), now_iso, thread_id))
         with a._THREAD_LOCK:
-            a._THREADS.pop(thread_id, None)  # F-001: 强制所有 worker 下轮从 DB 重载一致快照
+            a._THREADS.pop(thread_id, None)  # 配合 api.py threads.updated_at 校验实现跨 worker 强一致重载
         return {"rewound": k, "slots": slots}
 
     @app.get("/api/threads")

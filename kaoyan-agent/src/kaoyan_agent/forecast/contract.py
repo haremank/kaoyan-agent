@@ -202,9 +202,9 @@ def extract_target_panel(
         if caliber == "dept_line":
             eff_line = int(d_min)
             spread = int(d_max) - int(d_min) if d_max is not None else 0
-            # 当同一专业下存在多个院系且分差>=25分时（如南航/东南 卓越工程师学院/国际学院低线 vs 主学院高线），
-            # 改取主招生线（非国际/中外合作/卓越工程师的常规院系中位线），避免单学院低线把暴热概率虚假抬高。
-            if spread >= 25 and int(n_dept or 0) >= 2:
+            # Wave 6: 消除 spread>=25 硬阈值阶跃与 300/500 错标——按分制统一定义主院系口径，
+            # 多院系 (>=2) 时统一采用院系最高线集合中位（避免单院系国际/中外合作低线在 24→25 处制造假暴热跳变）。
+            if int(n_dept or 0) >= 2:
                 dept_best: dict[int, int] = {}
                 for fr in cands:
                     dk_i = int(fr[5] or 0)
@@ -213,18 +213,10 @@ def extract_target_panel(
                         if dk_i not in dept_best or v > dept_best[dk_i]:
                             dept_best[dk_i] = v
                 if len(dept_best) >= 2:
-                    # Prefer median across departments (for 2 depts, take higher/main college rather than extreme low)
                     vals_sorted = sorted(dept_best.values())
-                    med_idx = len(vals_sorted) // 2
-                    eff_line = int(vals_sorted[med_idx])
-                    winners = [fr for fr in cands
-                               if int(fr[5] or 0) != 0 and fr[6] != "校线" and int(fr[7]) == eff_line]
-                else:
-                    winners = [fr for fr in cands
-                               if int(fr[5] or 0) != 0 and fr[6] != "校线" and int(fr[7]) == eff_line]
-            else:
-                winners = [fr for fr in cands
-                           if int(fr[5] or 0) != 0 and fr[6] != "校线" and int(fr[7]) == eff_line]
+                    eff_line = int(vals_sorted[len(vals_sorted) // 2])
+            winners = [fr for fr in cands
+                       if int(fr[5] or 0) != 0 and fr[6] != "校线" and int(fr[7]) == eff_line]
         elif caliber == "school_line_only":
             eff_line = int(s_line)
             spread = 0
@@ -671,17 +663,21 @@ def build_pit_features(
         is_0854 = 1 if str(x["major_code"]).startswith("0854") else 0
         tcode = _tier_code(x)
         area = str(x["nat_line_region"])
-        pool_buckets.setdefault((is_0854, tcode, area), []).append(float(x["w_value"]))
+        x_scale = 300 if int(x.get("full_score_scale") or (300 if str(x.get("subject_scheme") or "") == "199管理类联考" else 500)) == 300 else 500
+        x_scf = 0.6 if x_scale == 300 else 1.0
+        w_norm500 = float(x["w_value"]) / x_scf
+        # Wave 6: 宏观池/同校门类桶均按 full_score_scale 隔离，且 global 汇总统一归一化至 500 分制，杜绝 300/500 混算污染
+        pool_buckets.setdefault((is_0854, tcode, area, x_scale), []).append(float(x["w_value"]))
         if p_fy <= cutoff_year - 2:
-            sch_cat_mature_buckets.setdefault((p_uid, p_code[:2]), []).append(float(x["w_value"]))
-        global_t_vals.append(float(x["w_value"]))
+            sch_cat_mature_buckets.setdefault((p_uid, p_code[:2], x_scale), []).append(float(x["w_value"]))
+        global_t_vals.append(w_norm500)
         rows_prev = [p for p in rows if int(p["year"]) == cutoff_year - 1]
         if rows_prev:
             dw_pair = float(x["w_value"]) - float(rows_prev[0]["w_value"])
-            pool_dw_buckets.setdefault((is_0854, tcode, area), []).append(dw_pair)
-            global_dws.append(dw_pair)
+            pool_dw_buckets.setdefault((is_0854, tcode, area, x_scale), []).append(dw_pair)
+            global_dws.append(dw_pair / x_scf)
 
-    sch_cat_mature_med: dict[tuple[int, str], float] = {
+    sch_cat_mature_med: dict[tuple, float] = {
         k: float(median(v)) for k, v in sch_cat_mature_buckets.items() if len(v) >= 2
     }
     _HOT_NEW_CODES = {"085410", "085411", "085412", "140500", "085413"}
@@ -691,17 +687,18 @@ def build_pit_features(
         (1, 1): 6.0, (1, 0): 6.0,
     }
 
-    pool_med: dict[tuple[int, int, str], float] = {
+    pool_med: dict[tuple, float] = {
         k: float(median(v)) for k, v in pool_buckets.items() if v
     }
     global_med = float(median(global_t_vals)) if global_t_vals else 30.0
     global_dw = float(median(global_dws)) if global_dws else 0.0
-    pool_dw: dict[tuple[int, int, str], float] = {}
+    pool_dw: dict[tuple, float] = {}
     for k, dws in pool_dw_buckets.items():
         if dws:
+            k_scf = 0.6 if k[3] == 300 else 1.0
             raw_dw = float(median(dws))
             w_sh = len(dws) / (len(dws) + 20.0)
-            pool_dw[k] = w_sh * raw_dw + (1.0 - w_sh) * global_dw
+            pool_dw[k] = w_sh * raw_dw + (1.0 - w_sh) * (global_dw * k_scf)
 
     feats: dict[tuple[int, str, str], dict[str, Any]] = {}
     for key, rows in by_pair.items():
@@ -729,12 +726,15 @@ def build_pit_features(
         is_0854 = 1 if code.startswith("0854") else 0
         tcode = _tier_code(latest)
         area = str(latest["nat_line_region"])
-        p_med = pool_med.get((is_0854, tcode, area), global_med)
-        p_dw = pool_dw.get((is_0854, tcode, area), global_dw)
+        scale = int(latest.get("full_score_scale") or (300 if scheme == "199管理类联考" else 500))
+        norm_scale = 300 if scale == 300 else 500
+        sc_f = 0.6 if norm_scale == 300 else 1.0
+        p_med = pool_med.get((is_0854, tcode, area, norm_scale), global_med * sc_f)
+        p_dw = pool_dw.get((is_0854, tcode, area, norm_scale), global_dw * sc_f)
         w_rel_pool = w_lag1 - p_med
         sigma_tilde = max(
-            5.0,
-            0.65 * w_vol3 + 0.35 * abs(dw_lag1) + 0.12 * max(0.0, w_lag1 - 25.0) + (5.0 if tcode == 3 else 0.0),
+            5.0 * sc_f,
+            0.65 * w_vol3 + 0.35 * abs(dw_lag1) + 0.12 * max(0.0, w_lag1 - 25.0 * sc_f) + ((5.0 * sc_f) if tcode == 3 else 0.0),
         )
 
         # 仅在 cutoff_year 或紧邻前一年查找最新统考/招生计划，绝不看 cutoff_year+1
@@ -752,8 +752,6 @@ def build_pit_features(
         for x in rows[-3:]:
             ev_refs.extend(x.get("evidence_refs") or [])
         pegged = 1 if (len(rows[-3:]) >= 2 and all(float(x["w_value"]) == 0.0 for x in rows[-3:])) else 0
-        scale = int(latest.get("full_score_scale") or (300 if scheme == "199管理类联考" else 500))
-        sc_f = 0.6 if scale == 300 else 1.0
         # 稳健基准中位 μ（最近 5 年中位）+ 经验贝叶斯收缩 MAD 波动率 σ_EB（防尖峰 masking 与小样本塌陷）
         w_base_med = float(median(w_last5))
         _devs = sorted(abs(v - w_base_med) for v in w_last5)
@@ -777,7 +775,7 @@ def build_pit_features(
                 new_prog_cls = "true_new_std"
         else:
             new_prog_cls = "mature"
-        peer_w_school = sch_cat_mature_med.get((uid, code[:2]), p_med)
+        peer_w_school = sch_cat_mature_med.get((uid, code[:2], norm_scale), p_med)
         cluster = str(latest.get("macro_cluster") or macro_cluster_of(code, scheme))
         rr, adm_avg = diff_map.get((str(latest["school_name"]), code), (None, None))
 

@@ -54,10 +54,10 @@ class AppRuntime:
                 _api()._ephemeral_target(), _turn_key)
         else:
             with _api()._THREAD_LOCK:
-                _turns = _api()._ENTITY_TURNS.setdefault(_turn_key, [0])
+                # Wave 6: 真 LRU 淘汰（Python dict 保序：pop 后重插将活跃键移至队尾，仅淘汰最久未用键）
+                _turns = _api()._ENTITY_TURNS.pop(_turn_key, [0])
                 _turns[0] += 1
-                # CEP-20261121-02：随 _THREADS 同款封顶——轮换 d: 不让字典无界增长
-                # （键量级小，但同为常驻泄漏面；当前键永不自淘汰）。
+                _api()._ENTITY_TURNS[_turn_key] = _turns
                 if len(_api()._ENTITY_TURNS) > 200:
                     for old in list(_api()._ENTITY_TURNS)[:len(_api()._ENTITY_TURNS) - 200]:
                         if old != _turn_key:
@@ -126,8 +126,7 @@ class AppRuntime:
         # R22：拒答轮不覆盖上轮槽位
         # R34：只有数据/判断类、未拒答的轮次写「结论摘要」——闲聊不写，避免记忆被
         # 寒暄噪音占满（槽位事实由 _thread_save 内的规则提取按 slots 决定）
-        summarize = (not rejected and not final.get("multi_schools")
-                     and final.get("intent") in ("info", "judgment"))
+        summarize = (not rejected and final.get("intent") in ("info", "judgment"))
         from .memory_service import _is_contradiction_intent
         _pref_turn = bool(_api()._MEM_PREF_RE.search(q) or _is_contradiction_intent(q))   # R-08 + MEM-P0-1：偏好/改口/画像轮必抽取
         charts = [] if rejected else (final.get("charts") or [])
@@ -162,8 +161,8 @@ class AppRuntime:
                                   user_msg_id=user_msg_id,
                                   existing_image_ids=existing_image_ids))
         # S3：数据轮末异步事实抽取 + 摘要 LLM 重写（有界池，不阻塞答案流）
-        # F-08：g: 游客不自动提取或落库个人记忆（防公用设备隐私残留与内存挤压）
-        if (summarize or _pref_turn) and not ephemeral and not str(owner).startswith("g:"):
+        # F-08 + Wave 6：g: 游客与拒答轮不自动抽取未核验 answer/slots，防记忆污染
+        if (summarize or _pref_turn) and not rejected and not ephemeral and not str(owner).startswith("g:"):
             _api()._memory_extract_async(owner, tid, q, answer, slots,
                                   final.get("rows") or [])
         _completion = classify_completion(final)

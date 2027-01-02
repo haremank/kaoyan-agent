@@ -1133,7 +1133,7 @@ _RERANK_BATCHER = _RerankMicroBatcher()
 
 
 def _calibrate_external_rerank_score(raw_s: float, model_name: str = "") -> float:
-    """将云端 Rerank 分数单调校准至 (0,1) 概率空间（支持 KAUYAN_RERANK_SCORE_SCALE=prob|cosine|logit）。"""
+    """将云端 Rerank 分数严格单调校准至 [0,1]（按模型家族绑定单一策略，零分段跳变悬崖）。"""
     scale = (os.environ.get("KAUYAN_RERANK_SCORE_SCALE") or "").strip().lower()
     if scale == "prob":
         return max(0.0, min(1.0, raw_s))
@@ -1142,13 +1142,11 @@ def _calibrate_external_rerank_score(raw_s: float, model_name: str = "") -> floa
     if scale == "logit":
         return _sigmoid(raw_s)
     nm = (model_name or os.environ.get("KAUYAN_RERANK_MODEL") or "").lower()
-    if "jina" in nm:
-        return max(0.0, min(1.0, (raw_s + 1.0) / 2.0)) if -1.05 <= raw_s <= 1.05 else _sigmoid(raw_s)
-    if ("qwen" in nm or "yuanbao" in nm) and 0.0 <= raw_s <= 1.0:
-        return max(0.0, min(1.0, raw_s))
-    if 0.0 <= raw_s <= 1.0 and "bge" not in nm:
-        return raw_s
-    return _sigmoid(raw_s)
+    # Logit 模型族（BGE 系列）统一全程 sigmoid；其余概率/未指定云端 Rerank API 统一全程 clamp [0,1]，
+    # 保证全实数域严格单调且零 -0.06→0.485 分段跳变悬崖。
+    if "bge" in nm:
+        return _sigmoid(raw_s)
+    return max(0.0, min(1.0, raw_s))
 
 
 def _rerank_candidates(
@@ -1171,24 +1169,27 @@ def _rerank_candidates(
         meta["rerank_skipped"] = "single_candidate"
         return candidates, meta
     if os.environ.get("KAUYAN_RERANK_ALWAYS", "0") != "1":
-        # 仅在极高置信单意图直查（~25%-35%）时跳过精排；其余 ~65%-75% 送云端 Rerank API
-        # 同 URL 且同 parent_id 才视为单文档池跳过精排；同页多张不同表格仍须送精排
-        doc_keys = {(str(c.get("url") or ""), str(c.get("parent_id") or "")) for c in pool if c.get("url")}
-        if len(pool) <= 2 and len(doc_keys) == 1 and all(c.get("url") for c in pool):
-            meta["rerank_skipped"] = "same_url_pool"
-            return candidates, meta
-        c0, c1 = pool[0], pool[1]
-        _, q_intents = _detect_query_intents(query)
-        sim_thr = 0.78 if mode == "external" else 0.72
-        if (
-            len(q_intents) <= 1
-            and c0.get("lex_rank") == 1
-            and c0.get("vec_rank") == 1
-            and float(c0.get("vec_sim") or 0.0) >= sim_thr
-            and (float(c0.get("score") or 0.0) - float(c1.get("score") or 0.0)) >= 0.012
-        ):
-            meta["rerank_skipped"] = "rrf_dominant_lead"
-            return candidates, meta
+        # 高危政策问句强制走精排，禁止走 same_url_pool / rrf_dominant_lead 捷径漏掉短篇停招或改考公告
+        from ..graph_info_parts.crag_helpers import has_high_risk_policy_intent
+        if not has_high_risk_policy_intent(query):
+            # 仅在极高置信单意图直查（~25%-35%）时跳过精排；其余 ~65%-75% 送云端 Rerank API
+            # 同 URL 且同 parent_id 才视为单文档池跳过精排；同页多张不同表格仍须送精排
+            doc_keys = {(str(c.get("url") or ""), str(c.get("parent_id") or "")) for c in pool if c.get("url")}
+            if len(pool) <= 2 and len(doc_keys) == 1 and all(c.get("url") for c in pool):
+                meta["rerank_skipped"] = "same_url_pool"
+                return candidates, meta
+            c0, c1 = pool[0], pool[1]
+            _, q_intents = _detect_query_intents(query)
+            sim_thr = 0.78 if mode == "external" else 0.72
+            if (
+                len(q_intents) <= 1
+                and c0.get("lex_rank") == 1
+                and c0.get("vec_rank") == 1
+                and float(c0.get("vec_sim") or 0.0) >= sim_thr
+                and (float(c0.get("score") or 0.0) - float(c1.get("score") or 0.0)) >= 0.012
+            ):
+                meta["rerank_skipped"] = "rrf_dominant_lead"
+                return candidates, meta
     # F-04 FIX: 默认 smart 表格感知截断，不再强行 plain_240 腰斩表头后专业数据
     tbl_mode = (os.environ.get("KAUYAN_RERANK_TABLE_MODE") or "smart").strip().lower()
     docs = [_prepare_rerank_text(((f"[{c.get('year')}] " if c.get("year") else "") + (f"{c.get('title')}\n" if c.get("title") else "") + (c.get("text") or "")).strip(), query=query, table_mode=tbl_mode) for c in pool]

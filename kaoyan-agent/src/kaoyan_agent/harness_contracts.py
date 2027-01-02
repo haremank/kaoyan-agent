@@ -78,7 +78,7 @@ def adaptive_k_truncate(
     ranked = sorted(items, key=lambda x: float(x.get(score_key) or 0.0), reverse=True)
     top1 = float(ranked[0].get(score_key) or 0.0)
     if top1 <= 0.0:
-        return ranked[: min(max_k, len(ranked))]
+        return ranked[: min(min_k, len(ranked))]
     cutoff = ratio * top1
     kept = [it for it in ranked if float(it.get(score_key) or 0.0) >= cutoff]
     target = min(max(len(kept), min_k), max_k)
@@ -95,6 +95,8 @@ def build_shadow_telemetry(
     year: int | None = None,
     citations: list[dict[str, Any]] | None = None,
     answer_text: str = "",
+    crag_grade: str | None = None,
+    conflict: bool | None = None,
 ) -> dict[str, Any]:
     """Build compact non-blocking telemetry snapshot comparing Harness v2 route vs legacy flow."""
     import hashlib
@@ -123,4 +125,9 @@ def build_shadow_telemetry(
         has_citations=bool(cits),
         mode=harness_v2_mode(),
     )
-    return contract.model_dump()
+    out = contract.model_dump()
+    if crag_grade is not None:
+        out["crag_grade"] = crag_grade
+    if conflict is not None:
+        out["conflict"] = bool(conflict)
+    return out

@@ -95,6 +95,11 @@ kaoyan:
     lua-script-path: ${LUA_SCRIPT_PATH:classpath:redis/sliding_window.lua}
   rate-limit:
     fail-open: true
+    redis:
+      host: ${RATE_LIMIT_REDIS_HOST:127.0.0.1}
+      port: ${RATE_LIMIT_REDIS_PORT:0}
+      password: ${RATE_LIMIT_REDIS_PASSWORD:}
+      database: ${RATE_LIMIT_REDIS_DB:0}
   survey:
     default-reward-day: 30
   ops:

@@ -31,7 +31,7 @@ public class InviteService {
     private final byte[] inviteSecret;
     private final boolean inviteRequired;
 
-    public record RedeemResult(String codeHashPrefix, String grantTier, int grantDays) {}
+    public record RedeemResult(String codeHashPrefix, String grantTier, int grantDays, boolean replayed) {}
 
     public InviteService(
             JdbcTemplate jdbc,
@@ -71,6 +71,24 @@ public class InviteService {
         }
     }
 
+    /**
+     * Read-only pre-flight check invoked BEFORE burning Argon2id CPU/heap permits on bogus invite codes.
+     */
+    public void validateInviteUsable(String rawCode) {
+        String norm = normalizeCode(rawCode);
+        if (norm.isEmpty()) {
+            throw new BizException(HttpStatus.BAD_REQUEST, "INVALID_INVITE", "邀请码无效或已用完");
+        }
+        String ch = hashCode(norm);
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT id FROM invite_codes WHERE code_hash = ? AND active = 1 AND used_count < max_uses " +
+                        "AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP(3))",
+                ch);
+        if (rows.isEmpty()) {
+            throw new BizException(HttpStatus.BAD_REQUEST, "INVALID_INVITE", "邀请码无效或已用完");
+        }
+    }
+
     @Transactional
     public RedeemResult redeemInTx(String rawCode, long userId, String username, String idempotencyKey) {
         String norm = normalizeCode(rawCode);
@@ -91,7 +109,8 @@ public class InviteService {
                 return new RedeemResult(
                         String.valueOf(m.get("code_hash")).substring(0, 8),
                         String.valueOf(m.get("grant_tier")),
-                        ((Number) m.get("grant_days")).intValue());
+                        ((Number) m.get("grant_days")).intValue(),
+                        true);
             }
         }
 
@@ -118,7 +137,8 @@ public class InviteService {
         return new RedeemResult(
                 ch.substring(0, 8),
                 String.valueOf(codeRow.get("grant_tier")),
-                ((Number) codeRow.get("grant_days")).intValue());
+                ((Number) codeRow.get("grant_days")).intValue(),
+                false);
     }
 
     @Transactional
